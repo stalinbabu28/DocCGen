@@ -1,0 +1,83 @@
+{
+  "format": 1,
+  "claim": "independent local splits; not the paper's partitions",
+  "source_name": "data_with_ft.jsonl",
+  "source_sha256": "eb26527472cff56368ff637941d6f5f27c8c586b5436211ba3f97aa60dafbb18",
+  "builder_sha256": "c3487b0e2d4cce63a6a31572d6f3f58b35baf86c30f7de889a5727b337bdef26",
+  "yaml_version": "6.0.3",
+  "settings": {
+    "seed": "doccgen-v1",
+    "id_test": 0.139,
+    "ood_test": 0.104,
+    "valid": 0.05
+  },
+  "files": {
+    "examples.jsonl": "366ca74d9cdb9b95a5c4bced555cb366a4f47530411d9721def6a3a395fd6fc3",
+    "excluded.jsonl": "f038842442b376e888def9bcab0620a190035ce95ec98ad8d4e4901827e51c78",
+    "corpus.jsonl": "f013165e0b40975f9577a066a834444ba26542d09ccbd125b99132432cb11125",
+    "split_id.jsonl": "e6cee175a66723b6d6b0d3593a057393a1f977a2787d51ff0cc65f9dd5d27fe8",
+    "split_ood.jsonl": "76086e48f5f23a53f00a9d95c4384a3600fffe495224dd7a60ecc37607b97555"
+  },
+  "counts": {
+    "source_modules": 9388,
+    "source_samples": 18659,
+    "eligible": 16493,
+    "excluded": {
+      "ambiguous_short_name": 1,
+      "empty_query": 1,
+      "exact_duplicate": 471,
+      "invalid_yaml": 682,
+      "multiple_modules": 14,
+      "no_known_module": 130,
+      "not_a_mapping": 13,
+      "play_not_task": 771,
+      "unknown_module": 83
+    },
+    "gold_differs_from_record": 682,
+    "argument_forms": {
+      "mapping": 16125,
+      "none": 282,
+      "free_form": 86
+    },
+    "corpus_all": 9387,
+    "corpus_with_examples": 5536
+  },
+  "splits": {
+    "id": {
+      "train": {
+        "samples": 13375,
+        "modules": 5536
+      },
+      "valid": {
+        "samples": 825,
+        "modules": 813
+      },
+      "test": {
+        "samples": 2293,
+        "modules": 2239
+      },
+      "blanked_train_contexts": {
+        "held_out_task": 3253,
+        "unverifiable_context": 147
+      }
+    },
+    "ood": {
+      "train": {
+        "samples": 13950,
+        "modules": 4648
+      },
+      "valid": {
+        "samples": 825,
+        "modules": 289
+      },
+      "test": {
+        "samples": 1718,
+        "modules": 599
+      },
+      "blanked_train_contexts": {
+        "held_out_module": 1414,
+        "unverifiable_context": 163
+      }
+    }
+  }
+}

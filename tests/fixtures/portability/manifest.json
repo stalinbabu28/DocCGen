@@ -1,0 +1,37 @@
+{
+  "format": 1,
+  "documents": {
+    "ansible.builtin.ping": {
+      "module": "ansible.builtin.ping",
+      "path": "ansible.builtin.ping.json",
+      "sha256": "789154ccc8ab8757bf0ae357aea3cb9233177563293c25fe0fac3a7159e7a53f",
+      "version": null,
+      "source_name": "ansible.builtin.ping.json"
+    },
+    "ansible.builtin.debug": {
+      "module": "ansible.builtin.debug",
+      "path": "ansible.builtin.debug.json",
+      "sha256": "a10dfd96001ac50b39a89ef8f365904a1adf7f7254084900dc6a36aa8078b6a5",
+      "version": null,
+      "source_name": "ansible.builtin.debug.json"
+    }
+  },
+  "passages": [
+    {
+      "pid": 91,
+      "doc_id": "ansible.builtin.ping",
+      "module": "ansible.builtin.ping",
+      "chunk": 0,
+      "text": "Try to connect to host, verify a usable python and return C(pong) on success",
+      "sha256": "718182e27d76f90f57a45e704f4b5e1bd65fa0acea177404078dd41c011b174e"
+    },
+    {
+      "pid": 12,
+      "doc_id": "ansible.builtin.debug",
+      "module": "ansible.builtin.debug",
+      "chunk": 0,
+      "text": "Print statements during execution",
+      "sha256": "02ff8edb40544d72aaa8cc5b4b3e0dbb5d8f1b7027f46413810a3f24511c6e63"
+    }
+  ]
+}

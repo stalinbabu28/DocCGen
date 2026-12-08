@@ -127,9 +127,12 @@ class BM25Retriever:
         self._build_index()
 
     def _load_docs_from_doc_map(self, doc_map_path: Path) -> List[dict]:
+        from retrieval.documents import Documents
         with doc_map_path.open("r", encoding="utf-8") as f:
             doc_map = json.load(f)
 
+        if isinstance(doc_map, dict) and doc_map.get("format") == 1:
+            return list(Documents(doc_map_path, self.docs_dir).by_pid.values())
         if not isinstance(doc_map, list):
             raise ValueError(f"Expected doc_map to be a list, got {type(doc_map)}")
 
@@ -187,7 +190,7 @@ class BM25Retriever:
         return out
 
     def _build_index(self) -> None:
-        if self.doc_map_path and self.doc_map_path.exists():
+        if self.doc_map_path:
             raw_docs = self._load_docs_from_doc_map(self.doc_map_path)
         else:
             raw_docs = self._load_docs_from_json_dir(self.docs_dir)
@@ -197,6 +200,8 @@ class BM25Retriever:
 
         self.docs = [self._canonicalize_doc(doc) for doc in raw_docs]
 
+        if not self.docs:
+            raise ValueError(f"Empty BM25 corpus: {self.docs_dir}")
         self.doc_texts = [_doc_text(doc) for doc in self.docs]
         self.doc_tokens = [tokenize(text) for text in self.doc_texts]
 
@@ -230,6 +235,8 @@ class BM25Retriever:
                 {
                     "score": score,
                     "bm25_score": score,
+                    "pid": doc.get("pid"),
+                    "doc_id": doc.get("doc_id"),
                     "rank": rank,
                     "path": doc.get("path", ""),
                     "source": doc.get("source", ""),

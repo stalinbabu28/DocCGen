@@ -5,7 +5,6 @@ import traceback
 from dataclasses import dataclass, field as dataclass_field
 from typing import Any, Dict, List, Optional
 
-from llama_cpp import LlamaGrammar
 
 from pipeline.backtracking import save_checkpoint, restore_checkpoint
 from pipeline.decoder_time_triggers import DecoderTimeTriggerEngine, StructuralTriggerKind
@@ -223,6 +222,7 @@ class StagewiseDynamicDecoder:
         if piece.fallback_text is not None:
             return piece.fallback_text
 
+        from llama_cpp import LlamaGrammar
         grammar = LlamaGrammar.from_string(piece.grammar_text)
         response = self.llm(
             query if query else output,

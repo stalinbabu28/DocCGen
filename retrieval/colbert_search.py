@@ -3,25 +3,8 @@
 from __future__ import annotations
 
 import argparse
-import json
-from pathlib import Path
-
-from colbert import Searcher
-from colbert.infra import Run, RunConfig
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
-INDEX_ROOT = PROJECT_ROOT / "experiments"
-EXPERIMENT = "phase3_colbert"
-INDEX_NAME = "ansible_docs"
-
-DOC_MAP = PROJECT_ROOT / "colbert_data" / "data" / "doc_map.json"
-
-
-def load_doc_map():
-    with open(DOC_MAP, "r") as f:
-        return json.load(f)
-
+from pipeline.config import add_arguments, from_args, using
+from retrieval.colbert_retriever import ColBERTRetriever
 
 def print_result(rank, pid, score, doc):
     print("=" * 100)
@@ -57,65 +40,11 @@ def main():
         default=5,
     )
 
+    add_arguments(parser)
     args = parser.parse_args()
-
-    doc_map = load_doc_map()
-
-    print("\nLoading ColBERT index...\n")
-
-    with Run().context(
-        RunConfig(
-            root=str(INDEX_ROOT),
-            experiment=EXPERIMENT,
-        )
-    ):
-
-        searcher = Searcher(index=INDEX_NAME)
-
-        print("Searching...\n")
-
-        results = searcher.search(
-            args.query,
-            k=args.topk,
-        )
-
-    print("Raw result type:", type(results))
-    print()
-
-    #
-    # Handle different ColBERT versions
-    #
-
-    if len(results) == 3:
-
-        pids, ranks, scores = results
-
-    elif len(results) == 2:
-
-        pids, scores = results
-        ranks = list(range(1, len(pids) + 1))
-
-    else:
-        raise RuntimeError(f"Unknown ColBERT output: {results}")
-
-    print("=" * 100)
-    print("QUERY")
-    print("=" * 100)
-    print(args.query)
-    print()
-
-    for rank, pid, score in zip(ranks, pids, scores):
-
-        #
-        # doc_map uses pid starting at 1
-        #
-
-        if isinstance(pid, str):
-            pid = int(pid)
-
-        doc = doc_map[pid - 1]
-
-        print_result(rank, pid, score, doc)
+    with using(from_args(args)):
+        for row in ColBERTRetriever().retrieve(args.query, args.topk):
+            print_result(row["rank"], row["index_pid"], row["score"], row)
 
 
 if __name__ == "__main__":

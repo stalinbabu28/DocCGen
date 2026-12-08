@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-import os
+from pipeline.config import current
 
-from llama_cpp import LlamaGrammar
 
 from pipeline.dynamic_decoder import generate_dynamic_yaml
 from pipeline.parser_state_decoder import generate_parser_state_yaml
@@ -23,7 +22,7 @@ def generate_constrained_yaml(
     module_fqn: str,
     max_tokens: int = 128,
 ) -> str:
-    if os.getenv("USE_PHASE3_DECODER", "0") == "1":
+    if current().decoder_profile == "parser_state":
         return generate_parser_state_yaml(
             query=query,
             schema=schema,
@@ -31,7 +30,7 @@ def generate_constrained_yaml(
             max_tokens=max_tokens,
         )
 
-    if os.getenv("USE_DYNAMIC_DECODER", "0") == "1":
+    if current().decoder_profile == "dynamic":
         return generate_dynamic_yaml(
             query=query,
             schema=schema,
@@ -61,6 +60,7 @@ def generate_constrained_yaml(
         include_header=True,
     )
 
+    from llama_cpp import LlamaGrammar
     grammar = LlamaGrammar.from_string(grammar_text)
 
     prompt = f"""

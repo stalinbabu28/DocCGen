@@ -1,25 +1,13 @@
 from __future__ import annotations
 
-import json
 import os
-from functools import lru_cache
 from importlib import import_module
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
-COLBERT_INDEX_ROOT = Path(
-    os.getenv("COLBERT_INDEX_ROOT", str(PROJECT_ROOT / "colbert_data"))
-).resolve()
-COLBERT_EXPERIMENT = os.getenv("COLBERT_EXPERIMENT", "phase3_colbert")
-COLBERT_ZERO_INDEX_NAME = os.getenv("COLBERT_ZERO_INDEX_NAME", "phase3_colbert_zero")
-COLBERT_FT_INDEX_NAME = os.getenv("COLBERT_FT_INDEX_NAME", "phase3_colbert_ft")
-BM25_DOC_MAP = Path(
-    os.getenv("BM25_DOC_MAP", str(PROJECT_ROOT / "colbert_data" / "data" / "doc_map.json"))
-).resolve()
-
-RETRIEVER_MODE = os.getenv("RETRIEVER_MODE", "colbert_zero").strip().lower()
+from pipeline.config import ROOT as PROJECT_ROOT, current, resource_cache
+from retrieval.documents import catalog
+from retrieval.colbert_retriever import ColBERTRetriever
 
 INFO_CUES = (
     " show ",
@@ -57,24 +45,11 @@ def _normpath(p: str) -> str:
     return os.path.normpath(os.path.abspath(p))
 
 
-@lru_cache(maxsize=1)
-def _load_doc_map() -> List[dict]:
-    path = PROJECT_ROOT / "colbert_data" / "data" / "doc_map.json"
-    with path.open("r", encoding="utf-8") as f:
-        doc_map = json.load(f)
-
-    if not isinstance(doc_map, list):
-        raise ValueError(f"Expected doc_map to be a list, got {type(doc_map)}")
-
-    return doc_map
+def _load_doc_map():
+    return list(catalog().by_pid.values())
 
 
-@lru_cache(maxsize=1)
-def _docs_by_pid() -> List[dict]:
-    return sorted(_load_doc_map(), key=lambda d: int(d["pid"]))
-
-
-@lru_cache(maxsize=1)
+@resource_cache
 def _docs_by_source() -> Dict[str, dict]:
     out: Dict[str, dict] = {}
     for doc in _load_doc_map():
@@ -84,7 +59,7 @@ def _docs_by_source() -> Dict[str, dict]:
     return out
 
 
-@lru_cache(maxsize=1)
+@resource_cache
 def _docs_by_module() -> Dict[str, dict]:
     out: Dict[str, dict] = {}
     for doc in _load_doc_map():
@@ -184,6 +159,8 @@ def _candidate_from_doc(doc: dict, score: float = 0.0, rank: Optional[int] = Non
 
     candidate = {
         "score": float(score),
+        "pid": doc.get("pid"),
+        "doc_id": doc.get("doc_id"),
         "path": source,
         "source": source,
         "module": module,
@@ -268,7 +245,7 @@ def _normalize_raw_candidate(raw: Any) -> Optional[dict]:
     return None
 
 
-@lru_cache(maxsize=1)
+@resource_cache
 def _load_hybrid_backend() -> Callable[[str, int], List[Any]]:
     module = import_module("retrieval.hybrid_retriever")
 
@@ -325,39 +302,22 @@ def _load_hybrid_backend() -> Callable[[str, int], List[Any]]:
     )
 
 
-@lru_cache(maxsize=1)
+@resource_cache
 def _load_bm25_backend():
     from retrieval.bm25_retriever import BM25Retriever
 
-    return BM25Retriever(doc_map_path=BM25_DOC_MAP)
+    return BM25Retriever(current().docs_root, doc_map_path=current().document_manifest)
 
 
-@lru_cache(maxsize=2)
-def _load_colbert_searcher(index_name: str):
-    from colbert import Searcher
-    from colbert.infra import Run, RunConfig
-
-    with Run().context(
-        RunConfig(
-            root=str(COLBERT_INDEX_ROOT),
-            experiment=COLBERT_EXPERIMENT,
-            nranks=1,
-        )
-    ):
-        searcher = Searcher(index=index_name)
-
-    return searcher
-
-
-@lru_cache(maxsize=2)
+@resource_cache
 def _load_bm25_colbert_backend(index_name: str):
     from retrieval.bm25_colbert_retriever import BM25ColBERTRetriever
 
     return BM25ColBERTRetriever(
         project_root=PROJECT_ROOT,
-        experiment=COLBERT_EXPERIMENT,
+        experiment=current().experiment,
         index_name=index_name,
-        doc_map_path=BM25_DOC_MAP,
+        doc_map_path=current().document_manifest,
     )
 
 def _load_hybrid_colbert_backend(index_name: str):
@@ -365,7 +325,7 @@ def _load_hybrid_colbert_backend(index_name: str):
 
     return HybridColBERTRetriever(
         project_root=PROJECT_ROOT,
-        experiment=COLBERT_EXPERIMENT,
+        experiment=current().experiment,
         index_name=index_name,
     )
 
@@ -410,31 +370,8 @@ def _retrieve_bm25(query: str, k: int) -> List[dict]:
 
 
 def _retrieve_colbert(query: str, k: int, index_name: str) -> List[dict]:
-    searcher = _load_colbert_searcher(index_name)
-    results = searcher.search(query, k=k)
-
-    if not isinstance(results, tuple):
-        raise RuntimeError(f"Unexpected ColBERT result type: {type(results)}")
-
-    if len(results) == 3:
-        pids, ranks, scores = results
-    elif len(results) == 2:
-        pids, scores = results
-        ranks = range(1, len(pids) + 1)
-    else:
-        raise RuntimeError(f"Unexpected ColBERT result tuple length: {len(results)}")
-
-    docs = _docs_by_pid()
-    out: List[dict] = []
-
-    for pid, rank, score in zip(pids, ranks, scores):
-        pid_int = int(pid)
-        if pid_int < 0 or pid_int >= len(docs):
-            continue
-        doc = docs[pid_int]
-        out.append(_candidate_from_doc(doc, score=float(score), rank=int(rank)))
-
-    return out
+    retriever = ColBERTRetriever(index_name=index_name)
+    return [_candidate_from_doc(row, row["score"], row["rank"]) for row in retriever.retrieve(query, k)]
 
 
 def _retrieve_bm25_colbert(query: str, k: int, index_name: str) -> List[dict]:
@@ -453,7 +390,7 @@ def _retrieve_hybrid_colbert(query: str, k: int, index_name: str) -> List[dict]:
     ]
 
 def _selected_mode() -> str:
-    mode = RETRIEVER_MODE
+    mode = current().retriever
     if mode in {"colbert", "zero", "zero_shot", "zero-shot"}:
         return "colbert_zero"
     if mode in {"ft", "fine_tuned", "fine-tuned"}:
@@ -479,20 +416,20 @@ def _raw_candidates(query: str, k: int) -> List[dict]:
     elif mode == "bm25":
         raw_candidates = _retrieve_bm25(query, k)
     elif mode == "colbert_zero":
-        raw_candidates = _retrieve_colbert(query, k, COLBERT_ZERO_INDEX_NAME)
+        raw_candidates = _retrieve_colbert(query, k, current().zero_index)
     elif mode == "colbert_ft":
-        raw_candidates = _retrieve_colbert(query, k, COLBERT_FT_INDEX_NAME)
+        raw_candidates = _retrieve_colbert(query, k, current().ft_index)
     elif mode == "bm25_colbert":
-        raw_candidates = _retrieve_bm25_colbert(query, k, COLBERT_ZERO_INDEX_NAME)
+        raw_candidates = _retrieve_bm25_colbert(query, k, current().zero_index)
     elif mode == "hybrid_colbert":
         raw_candidates = _retrieve_hybrid_colbert(
             query,
             k,
-            COLBERT_FT_INDEX_NAME,
+            current().ft_index,
         )
     else:
         raise ValueError(
-            f"Unknown RETRIEVER_MODE={RETRIEVER_MODE!r}. "
+            f"Unknown RETRIEVER_MODE={current().retriever!r}. "
             f"Use hybrid, bm25, bm25_colbert, hybrid_colbert, colbert_zero, colbert, or colbert_ft."
         )
 

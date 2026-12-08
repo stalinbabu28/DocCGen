@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pipeline.config import current, required
+
 import argparse
 import collections
 import csv
@@ -137,7 +139,8 @@ class PipelineHybridSelector(DocumentSelector):
             return
 
         from sentence_transformers import SentenceTransformer
-        self.model = SentenceTransformer("all-MiniLM-L6-v2")
+        encoder = required(current().encoder_path, "encoder_path", directory=True)
+        self.model = SentenceTransformer(str(encoder), local_files_only=True)
 
         if self.embeddings_file and os.path.exists(self.embeddings_file):
             with open(self.embeddings_file, "rb") as f:
@@ -154,7 +157,9 @@ class PipelineHybridSelector(DocumentSelector):
                     }
                 )
         else:
-            self.database = []
+            raise FileNotFoundError(f"Missing embeddings_path: {self.embeddings_file}")
+        if not self.database:
+            raise ValueError("Empty embedding database")
 
     def _cosine_similarity(self, a, b):
         return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
@@ -633,22 +638,8 @@ def main():
     total_samples = len(cases)
     print(f"Loaded {total_samples} samples for evaluation.")
 
-    # Auto-resolve fallbacks for documents and embeddings
-    default_docs_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "Structured-generation", "nl2structure", "guidance_pipeline", "docs"))
-    docs_dir = os.getenv("ANSIBLE_DOCS_DIR")
-    if not docs_dir:
-        if os.path.isdir(default_docs_dir):
-            docs_dir = default_docs_dir
-        else:
-            docs_dir = "PLACEHOLDER_ANSIBLE_DOCS_DIR"
-
-    default_embeddings_file = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "ansible_embeddings.pkl"))
-    embeddings_file = os.getenv("ANSIBLE_EMBEDDINGS_FILE")
-    if not embeddings_file:
-        if os.path.exists(default_embeddings_file):
-            embeddings_file = default_embeddings_file
-        else:
-            embeddings_file = "PLACEHOLDER_EMBEDDINGS_FILE"
+    docs_dir = str(required(current().docs_root, "docs_root", directory=True))
+    embeddings_file = str(required(current().embeddings_path, "embeddings_path"))
 
     print(f"ANSIBLE_DOCS_DIR: {docs_dir}")
     print(f"ANSIBLE_EMBEDDINGS_FILE: {embeddings_file}")

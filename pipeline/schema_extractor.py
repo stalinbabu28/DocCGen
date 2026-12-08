@@ -134,6 +134,9 @@ def extract_schema(doc_file: str) -> Dict[str, Any]:
 
 
 if __name__ == "__main__":
-    schema = extract_schema("/home/dao-lab/stalin/azure_docs/azure.azcollection.azure_rm_virtualnetwork.json")
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("document")
+    schema = extract_schema(parser.parse_args().document)
     from pprint import pprint
     pprint(schema)

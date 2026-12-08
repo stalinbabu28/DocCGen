@@ -7,7 +7,7 @@ from pathlib import Path
 
 from pipeline.schema_text_utils import STOPWORDS
 
-DOC_DIR = os.getenv("ANSIBLE_DOCS_DIR", str(Path(__file__).resolve().parent.parent / "docs"))
+from pipeline.config import current, required
 
 # Cap how much a single repeated token can contribute. Without this, a long,
 # verbose module description that happens to repeat a common query word many
@@ -27,7 +27,7 @@ def retrieve_topk(query, k=20):
 
     scores = []
 
-    for path in Path(DOC_DIR).rglob("*.json"):
+    for path in required(current().docs_root, "docs_root", directory=True).rglob("*.json"):
         try:
             with path.open("r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -55,5 +55,7 @@ def retrieve_topk(query, k=20):
         score -= 0.05 * len(module_lower.split("_"))
         scores.append((float(score), str(path)))
 
+    if not scores:
+        raise ValueError(f"No readable documents in {current().docs_root}")
     scores.sort(key=lambda x: x[0], reverse=True)
     return scores[:k]

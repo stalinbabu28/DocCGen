@@ -1,9 +1,11 @@
+from pipeline.config import current
+
 from pathlib import Path
 import json
 import os
 
-BENCHMARK = Path("/home/dao-lab/stalin/phase3_trigger_engine/benchmark_all_repaired.jsonl")
-DOCMAP = Path("/home/dao-lab/stalin/phase3withcolbert/colbert_data/data/doc_map.json")
+BENCHMARK = Path(current().dataset_path)
+DOCMAP = Path(current().index_root / "data/doc_map.json")
 
 
 def norm(p):

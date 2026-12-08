@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pipeline.config import ROOT
+
 import os
 import torch
 
@@ -23,7 +25,7 @@ def main() -> None:
 
     config = ColBERTConfig(
         checkpoint="colbert_data/checkpoints/colbertv2.0",
-        root="/home/dao-lab/stalin/phase3withcolbert/experiments",
+        root=str(ROOT / "experiments"),
         experiment="default",
         bsize=16,
         accumsteps=1,
@@ -45,16 +47,16 @@ def main() -> None:
 
     with Run().context(
         RunConfig(
-            root="/home/dao-lab/stalin/phase3withcolbert/experiments",
+            root=str(ROOT / "experiments"),
             experiment="default",
             nranks=nranks,
         )
     ):
         train(
             config=config,
-            triples="/home/dao-lab/stalin/phase3withcolbert/colbert_ft/data/triples.train.tsv",
-            queries="/home/dao-lab/stalin/phase3withcolbert/colbert_ft/data/queries.train.tsv",
-            collection="/home/dao-lab/stalin/phase3withcolbert/colbert_ft/data/collection.tsv",
+            triples=str(ROOT / "colbert_ft/data/triples.train.tsv"),
+            queries=str(ROOT / "colbert_ft/data/queries.train.tsv"),
+            collection=str(ROOT / "colbert_ft/data/collection.tsv"),
         )
 
 

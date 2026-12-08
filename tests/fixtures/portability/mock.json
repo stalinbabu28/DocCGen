@@ -1,0 +1,5 @@
+{
+  "backend": "mock",
+  "docs_root": "docs",
+  "document_manifest": "manifest.json"
+}

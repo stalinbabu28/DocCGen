@@ -1,0 +1,37 @@
+{
+  "collection": "ansible.builtin",
+  "module": "debug",
+  "short_description": "Print statements during execution",
+  "description": [
+    "This module prints statements during execution and can be useful for debugging variables or expressions without necessarily halting the playbook.",
+    "Useful for debugging together with the 'when:' directive.",
+    "This module is also supported for Windows targets."
+  ],
+  "options": {
+    "msg": {
+      "default": "Hello world!",
+      "description": [
+        "The customized message that is printed. If omitted, prints a generic message."
+      ],
+      "type": "str"
+    },
+    "var": {
+      "description": [
+        "A variable name to debug.",
+        "Mutually exclusive with the C(msg) option.",
+        "Be aware that this option already runs in Jinja2 context and has an implicit C({{ }}) wrapping, so you should not be using Jinja2 delimiters unless you are looking for double interpolation."
+      ],
+      "type": "str"
+    },
+    "verbosity": {
+      "default": 0,
+      "description": [
+        "A number that controls when the debug is run, if you set to 3 it will only run debug when -vvv or above."
+      ],
+      "type": "int",
+      "version_added": "2.1",
+      "version_added_collection": "ansible.builtin"
+    }
+  },
+  "version_added": "0.8"
+}

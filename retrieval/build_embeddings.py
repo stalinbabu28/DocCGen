@@ -6,7 +6,7 @@ import os
 import pickle
 from pathlib import Path
 
-from sentence_transformers import SentenceTransformer
+from pipeline.config import current, required
 
 
 def _iter_docs(docs_dir: Path):
@@ -44,15 +44,17 @@ All Parameters: {' '.join(all_options)}
 
 def main():
     parser = argparse.ArgumentParser(description="Build Ansible embeddings for retrieval.")
-    parser.add_argument("--docs-dir", default=os.getenv("ANSIBLE_DOCS_DIR", "/home/dao-lab/stalin/docs"))
-    parser.add_argument("--output", default=os.getenv("ANSIBLE_EMBEDDINGS_FILE", "ansible_embeddings.pkl"))
-    parser.add_argument("--model", default="all-MiniLM-L6-v2")
+    parser.add_argument("--docs-dir", default=current().docs_root)
+    parser.add_argument("--output", default=current().embeddings_path)
+    parser.add_argument("--model", default=current().encoder_path)
     args = parser.parse_args()
 
     docs_dir = Path(args.docs_dir).expanduser().resolve()
     out_path = Path(args.output).expanduser().resolve()
 
-    model = SentenceTransformer(args.model)
+    required(docs_dir, "docs_root", directory=True)
+    from sentence_transformers import SentenceTransformer
+    model = SentenceTransformer(str(required(Path(args.model), "encoder_path", directory=True)), local_files_only=True)
     database = []
 
     files = list(_iter_docs(docs_dir))

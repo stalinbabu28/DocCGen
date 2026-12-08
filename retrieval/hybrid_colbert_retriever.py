@@ -8,8 +8,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-from colbert import Searcher
-from colbert.infra import Run, RunConfig
+from pipeline.config import current
+from retrieval.documents import catalog, index_rows, resolve_hit
+from retrieval.colbert_retriever import open_searcher
+
 
 from retrieval.hybrid_retriever import hybrid_retrieve
 
@@ -78,38 +80,18 @@ class HybridColBERTRetriever:
         if self.hybrid_weight + self.colbert_weight == 0:
             raise ValueError("At least one fusion weight must be positive")
 
-        self.docs_dir = Path(
-            docs_dir
-            or os.getenv("ANSIBLE_DOCS_DIR", str(self.project_root / "docs"))
-        ).resolve()
+        self.docs_dir = current().docs_root
+        self.doc_map_path = current().document_manifest
+        self.doc_map = list(catalog().by_pid.values())
+        self.docs_by_pid = index_rows(index_name)
 
-        self.doc_map_path = Path(
-            doc_map_path
-            or (self.index_root / "data" / "doc_map.json")
-        ).resolve()
-
-        with self.doc_map_path.open("r", encoding="utf-8") as f:
-            doc_map = json.load(f)
-
-        if not isinstance(doc_map, list):
-            raise ValueError(f"Expected doc_map to be a list, got {type(doc_map)}")
-
-        self.doc_map: List[dict] = sorted(doc_map, key=lambda d: int(d["pid"]))
-        self.docs_by_pid: Dict[int, dict] = {int(doc["pid"]): doc for doc in self.doc_map}
         self.docs_by_source: Dict[str, dict] = {}
         for doc in self.doc_map:
             src = str(doc.get("source", "")).strip()
             if src:
                 self.docs_by_source[_normpath(src)] = doc
 
-        with Run().context(
-            RunConfig(
-                root=str(self.index_root),
-                experiment=self.experiment,
-                nranks=1,
-            )
-        ):
-            self.searcher = Searcher(index=self.index_name)
+        self.searcher = open_searcher(self.experiment, self.index_name)
 
     @staticmethod
     def _normalize_scores(results: List[Tuple[float, str]]) -> Dict[str, float]:
@@ -184,9 +166,7 @@ class HybridColBERTRetriever:
         out: List[Tuple[float, str]] = []
         for pid, rank, score in zip(pids, ranks, scores):
             pid_int = int(pid)
-            doc = self.docs_by_pid.get(pid_int)
-            if doc is None:
-                continue
+            doc = resolve_hit(self.docs_by_pid, self.searcher, self.index_name, pid_int)
             src = str(doc.get("source", "")).strip()
             if not src:
                 continue

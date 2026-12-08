@@ -1,4 +1,6 @@
+import argparse
 import json
+from pipeline.config import add_arguments, current, from_args, using
 from typing import Any, Dict, Optional
 
 import yaml
@@ -52,7 +54,13 @@ def _extract_module_args(parsed_yaml: Any, module_fqn: str) -> Optional[Dict]:
     return None
 
 
-def run_pipeline(query: str, max_tokens: int = 256):
+def run_pipeline(query: str, max_tokens: int = 256, *, config=None):
+    with using(config or current()):
+        return _run_pipeline(query, max_tokens)
+
+
+def _run_pipeline(query: str, max_tokens: int):
+    current().validate_model()
     doc_path = select_document(query)
 
     with open(doc_path, "r", encoding="utf-8") as f:
@@ -88,8 +96,11 @@ def run_pipeline(query: str, max_tokens: int = 256):
 
 
 if __name__ == "__main__":
-    query = input("Query: ")
-    result = run_pipeline(query)
+    parser = argparse.ArgumentParser()
+    add_arguments(parser)
+    parser.add_argument("--query")
+    args = parser.parse_args()
+    result = run_pipeline(args.query or input("Query: "), config=from_args(args))
 
     print("\nDOCUMENT:")
     print(result["document"])

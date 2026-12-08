@@ -1,69 +1,65 @@
-from pipeline.schema_extractor import (
-    extract_schema
-)
+def main():
+    from pipeline.llm import get_llm
+    from pipeline.config import current
 
-from pipeline.grammar_builder import (
-    build_grammar
-)
+    from pipeline.schema_extractor import (
+        extract_schema
+    )
 
-from llama_cpp import (
-    Llama,
-    LlamaGrammar
-)
+    from pipeline.grammar_builder import (
+        build_grammar
+    )
 
-MODEL_PATH = (
-    "/home/dao-lab/.lmstudio/models/"
-    "unsloth/gpt-oss-20b-GGUF/"
-    "gpt-oss-20b-F16.gguf"
-)
+    from llama_cpp import (
+        LlamaGrammar
+    )
 
-llm = Llama(
-    model_path=MODEL_PATH,
-    n_ctx=2048,
-    n_gpu_layers=20,
-    verbose=False
-)
 
-schema = extract_schema(
-    "/home/dao-lab/stalin/azure_docs/"
-    "azure.azcollection.azure_rm_virtualnetwork_info.json"
-)
+    llm = get_llm()
 
-fields = [
-    "name"
-]
+    schema = extract_schema(
+        str(current().docs_root / "azure.azcollection.azure_rm_virtualnetwork_info.json")
+    )
 
-grammar_text = build_grammar(
-    schema,
-    include_fields=fields
-)
+    fields = [
+        "name"
+    ]
 
-print("=" * 80)
-print(grammar_text)
-print("=" * 80)
+    grammar_text = build_grammar(
+        schema,
+        include_fields=fields
+    )
 
-grammar = LlamaGrammar.from_string(
-    grammar_text
-)
+    print("=" * 80)
+    print(grammar_text)
+    print("=" * 80)
 
-query = (
-    "show details of virtual network "
-    "prod-vnet"
-)
+    grammar = LlamaGrammar.from_string(
+        grammar_text
+    )
 
-response = llm(
-    f"""
-User request:
+    query = (
+        "show details of virtual network "
+        "prod-vnet"
+    )
 
-{query}
+    response = llm(
+        f"""
+    User request:
 
-Output JSON:
-""",
-    grammar=grammar,
-    temperature=0,
-    max_tokens=128
-)
+    {query}
 
-print(
-    response["choices"][0]["text"]
-)
+    Output JSON:
+    """,
+        grammar=grammar,
+        temperature=0,
+        max_tokens=128
+    )
+
+    print(
+        response["choices"][0]["text"]
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -1,10 +1,11 @@
+from pipeline.config import current
+
 from pipeline.schema_extractor import (
     extract_schema
 )
 
 schema = extract_schema(
-    "/home/dao-lab/stalin/azure_docs/"
-    "azure.azcollection.azure_rm_virtualnetwork_info.json"
+    str(current().docs_root / "azure.azcollection.azure_rm_virtualnetwork_info.json")
 )
 
 print("=" * 80)

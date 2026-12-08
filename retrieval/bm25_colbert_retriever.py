@@ -5,8 +5,10 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List
 
-from colbert import Searcher
-from colbert.infra import Run, RunConfig
+from pipeline.config import current
+from retrieval.documents import catalog, index_rows, resolve_hit
+from retrieval.colbert_retriever import open_searcher
+
 
 from retrieval.bm25_retriever import BM25Retriever
 
@@ -64,38 +66,17 @@ class BM25ColBERTRetriever:
         self.rrf_k = rrf_k
         self.candidate_pool = candidate_pool
 
-        self.docs_dir = Path(
-            docs_dir
-            or os.getenv("ANSIBLE_DOCS_DIR", str(self.project_root / "docs"))
-        ).resolve()
-
-        self.doc_map_path = Path(
-            doc_map_path
-            or (self.index_root / "data" / "doc_map.json")
-        ).resolve()
-
-        with self.doc_map_path.open("r", encoding="utf-8") as f:
-            doc_map = json.load(f)
-
-        if not isinstance(doc_map, list):
-            raise ValueError(f"Expected doc_map to be a list, got {type(doc_map)}")
-
-        self.doc_map: List[dict] = sorted(doc_map, key=lambda d: int(d["pid"]))
-        self.docs_by_pid = {int(doc["pid"]): doc for doc in self.doc_map}
+        self.docs_dir = current().docs_root
+        self.doc_map_path = current().document_manifest
+        self.doc_map = list(catalog().by_pid.values())
+        self.docs_by_pid = index_rows(index_name)
 
         self.bm25 = BM25Retriever(
             docs_dir=self.docs_dir,
             doc_map_path=self.doc_map_path,
         )
 
-        with Run().context(
-            RunConfig(
-                root=str(self.index_root),
-                experiment=self.experiment,
-                nranks=1,
-            )
-        ):
-            self.searcher = Searcher(index=self.index_name)
+        self.searcher = open_searcher(self.experiment, self.index_name)
 
     def _retrieve_colbert(self, query: str, top_k: int) -> List[Dict[str, Any]]:
         results = self.searcher.search(query, k=top_k)
@@ -114,9 +95,7 @@ class BM25ColBERTRetriever:
         out: List[Dict[str, Any]] = []
         for pid, rank, score in zip(pids, ranks, scores):
             pid_int = int(pid)
-            doc = self.docs_by_pid.get(pid_int)
-            if doc is None:
-                continue
+            doc = resolve_hit(self.docs_by_pid, self.searcher, self.index_name, pid_int)
 
             module = str(doc.get("module", "")).strip()
             collection = str(doc.get("collection", "")).strip()
@@ -124,7 +103,7 @@ class BM25ColBERTRetriever:
 
             out.append(
                 {
-                    "pid": pid_int,
+                    "pid": doc["pid"],
                     "colbert_rank": int(rank),
                     "colbert_score": float(score),
                     "path": doc.get("source", ""),

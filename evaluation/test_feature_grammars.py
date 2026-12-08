@@ -1,28 +1,12 @@
 from __future__ import annotations
 
-import json
-from functools import lru_cache
 
-from llama_cpp import Llama, LlamaGrammar
+import json
+from pipeline.llm import get_llm
+
+from llama_cpp import LlamaGrammar
 
 from pipeline.grammar_builder import build_grammar
-
-
-MODEL_PATH = (
-    "/home/dao-lab/.lmstudio/models/"
-    "unsloth/gpt-oss-20b-GGUF/"
-    "gpt-oss-20b-F16.gguf"
-)
-
-
-@lru_cache(maxsize=1)
-def get_llm():
-    return Llama(
-        model_path=MODEL_PATH,
-        n_ctx=2048,
-        n_gpu_layers=20,
-        verbose=False,
-    )
 
 
 def run_case(title: str, query: str, schema: dict, include_fields: list[str], max_tokens: int = 96):

@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from pipeline.config import current, resolve, using
+from retrieval.colbert_retriever import ColBERTRetriever
+
 import argparse
 import csv
 import json
@@ -68,25 +72,6 @@ def load_jsonl(path: Path) -> List[dict]:
     return rows
 
 
-def load_doc_map(doc_map_path: Path) -> List[dict]:
-    with doc_map_path.open("r", encoding="utf-8") as f:
-        doc_map = json.load(f)
-
-    if not isinstance(doc_map, list):
-        raise ValueError(f"doc_map must be a list, got {type(doc_map)}")
-
-    return doc_map
-
-
-def build_indexed_docs(doc_map: List[dict]) -> List[dict]:
-    """
-    The ColBERT collection was written in ascending old-pid order.
-    This function recreates the same 0-based index order so that
-    returned ColBERT pids can be mapped back to modules correctly.
-    """
-    return [doc for doc in sorted(doc_map, key=lambda d: int(d["pid"]))]
-
-
 def normalize_gold(sample: dict) -> str:
     gold = sample.get("expected_module") or sample.get("module") or ""
     return canonical_id(gold)
@@ -121,83 +106,14 @@ def build_hybrid_backend():
     from pipeline.select_module_candidates import get_ranked_candidates
 
     def retrieve(query: str, k: int) -> List[dict]:
-        return get_ranked_candidates(query, k=k)
+        with using(replace(current(), retriever="hybrid")):
+            return get_ranked_candidates(query, k=k)
 
     return retrieve
 
 
-def build_colbert_backend(
-    project_root: Path,
-    experiment: str,
-    index_name: str,
-):
-    """
-    Uses the current ColBERT Searcher directly.
-    """
-    from colbert import Searcher
-    from colbert.infra import Run, RunConfig
-
-    run_ctx = Run().context(
-        RunConfig(
-            root=str(project_root),
-            experiment=experiment,
-            nranks=1,
-        )
-    )
-
-    # Keep the context object alive inside the closure.
-    with run_ctx:
-        searcher = Searcher(index=index_name)
-
-    def retrieve(query: str, k: int) -> List[dict]:
-        results = searcher.search(query, k=k)
-
-        if isinstance(results, tuple):
-            if len(results) == 3:
-                pids, ranks, scores = results
-            elif len(results) == 2:
-                pids, scores = results
-                ranks = list(range(1, len(pids) + 1))
-            else:
-                raise RuntimeError(f"Unexpected ColBERT search result tuple length: {len(results)}")
-        else:
-            raise RuntimeError(f"Unexpected ColBERT search result type: {type(results)}")
-
-        out: List[dict] = []
-        for pid, rank, score in zip(pids, ranks, scores):
-            out.append(
-                {
-                    "pid": int(pid),
-                    "rank": int(rank),
-                    "score": float(score),
-                }
-            )
-        return out
-
-    return retrieve
-
-
-def retrieve_module_ids_from_hybrid(query: str, k: int) -> List[str]:
-    candidates = build_hybrid_backend()(query, k)
-    return [candidate_module_id(c) for c in candidates if candidate_module_id(c)]
-
-
-def retrieve_module_ids_from_colbert(
-    query: str,
-    k: int,
-    backend_retrieve: Callable[[str, int], List[dict]],
-    indexed_docs: List[dict],
-) -> List[str]:
-    results = backend_retrieve(query, k)
-    module_ids: List[str] = []
-
-    for item in results:
-        pid = int(item["pid"])
-        if pid < 0 or pid >= len(indexed_docs):
-            continue
-        module_ids.append(canonical_id(indexed_docs[pid]["module"]))
-
-    return module_ids
+def retrieve_module_ids_from_hybrid(query, k):
+    return [candidate_module_id(row) for row in build_hybrid_backend()(query, k) if candidate_module_id(row)]
 
 
 def evaluate_query(
@@ -363,43 +279,29 @@ def main() -> None:
         default=0,
         help="Optional limit for quick runs",
     )
-    parser.add_argument(
-        "--project-root",
-        default=".",
-        help="Repo root for ColBERT / hybrid imports",
-    )
-    parser.add_argument(
-        "--colbert-index-root",
-        default="colbert_data",
-        help="Index root used when building the ColBERT indexes",
-    )
-    parser.add_argument(
-        "--colbert-experiment",
-        default="phase3_colbert",
-        help="ColBERT experiment name used for both indexes",
-    )
-    parser.add_argument(
-        "--zero-index-name",
-        default="phase3_colbert_zero",
-    )
-    parser.add_argument(
-        "--ft-index-name",
-        default="phase3_colbert_ft",
-    )
+    parser.add_argument("--config")
+    parser.add_argument("--project-root", type=Path, help="Legacy base for relative index root")
+    parser.add_argument("--colbert-index-root", type=Path)
+    parser.add_argument("--colbert-experiment")
+    parser.add_argument("--zero-index-name")
+    parser.add_argument("--ft-index-name")
     args = parser.parse_args()
+    index_root = args.colbert_index_root
+    if args.project_root:
+        index_root = args.project_root.resolve() / (index_root or "colbert_data")
+    cfg = resolve(args.config, {"index_root": index_root, "experiment": args.colbert_experiment,
+                  "zero_index": args.zero_index_name, "ft_index": args.ft_index_name,
+                  "dataset_path": args.split, "output_dir": args.output_dir})
+    with using(cfg):
+        run_evaluation(args, cfg)
 
-    split_path = Path(args.split).resolve()
-    output_dir = Path(args.output_dir).resolve()
-    project_root = Path(args.project_root).resolve()
-    colbert_index_root = Path(args.colbert_index_root).resolve()
 
+def run_evaluation(args, cfg):
+    split_path = cfg.dataset_path
+    output_dir = cfg.output_dir
     samples = load_jsonl(split_path)
     if args.limit and args.limit > 0:
         samples = samples[: args.limit]
-
-    doc_map_path = project_root / "colbert_data" / "data" / "doc_map.json"
-    doc_map = load_doc_map(doc_map_path)
-    indexed_docs = build_indexed_docs(doc_map)
 
     summaries: List[RetrieverSummary] = []
 
@@ -414,20 +316,10 @@ def main() -> None:
         summaries.append(hybrid_summary)
 
     if "colbert_zero" in args.retrievers:
-        zero_backend = build_colbert_backend(
-            project_root=colbert_index_root,
-            experiment=args.colbert_experiment,
-            index_name=args.zero_index_name,
-        )
+        zero_backend = ColBERTRetriever(index_name=cfg.zero_index)
 
-        def colbert_zero_retrieve(query: str, k: int) -> List[str]:
-            results = zero_backend(query, k)
-            module_ids: List[str] = []
-            for item in results:
-                pid = int(item["pid"])
-                if 0 <= pid < len(indexed_docs):
-                    module_ids.append(canonical_id(indexed_docs[pid]["module"]))
-            return module_ids
+        def colbert_zero_retrieve(query, k):
+            return [canonical_id(row["module"]) for row in zero_backend.retrieve(query, k)]
 
         zero_results, zero_summary = evaluate_retriever("colbert_zero", samples, colbert_zero_retrieve)
         write_outputs(output_dir / "colbert_zero", "colbert_zero", zero_results, zero_summary)
@@ -435,20 +327,10 @@ def main() -> None:
         summaries.append(zero_summary)
 
     if "colbert_ft" in args.retrievers:
-        ft_backend = build_colbert_backend(
-            project_root=colbert_index_root,
-            experiment=args.colbert_experiment,
-            index_name=args.ft_index_name,
-        )
+        ft_backend = ColBERTRetriever(index_name=cfg.ft_index)
 
-        def colbert_ft_retrieve(query: str, k: int) -> List[str]:
-            results = ft_backend(query, k)
-            module_ids: List[str] = []
-            for item in results:
-                pid = int(item["pid"])
-                if 0 <= pid < len(indexed_docs):
-                    module_ids.append(canonical_id(indexed_docs[pid]["module"]))
-            return module_ids
+        def colbert_ft_retrieve(query, k):
+            return [canonical_id(row["module"]) for row in ft_backend.retrieve(query, k)]
 
         ft_results, ft_summary = evaluate_retriever("colbert_ft", samples, colbert_ft_retrieve)
         write_outputs(output_dir / "colbert_ft", "colbert_ft", ft_results, ft_summary)

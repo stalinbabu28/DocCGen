@@ -20,11 +20,11 @@ from pipeline.schema_extractor import extract_schema
 from pipeline.schema_text_utils import STOPWORDS
 from retrieval.rerank_results import rerank
 
-RETRIEVER_MODE = os.getenv("RETRIEVER_MODE", "hybrid").strip().lower()
+from pipeline.config import add_arguments, current, from_args, required, using
 
 
 def _selected_retriever_mode() -> str:
-    mode = RETRIEVER_MODE
+    mode = current().retriever
     if mode in {"colbert", "zero", "zero_shot", "zero-shot", "colbert_zero"}:
         return "colbert_zero"
     if mode in {"ft", "fine_tuned", "fine-tuned", "colbert_ft"}:
@@ -178,10 +178,7 @@ class PipelineBM25Selector(DocumentSelector):
 
         self.retriever = BM25Retriever(
             docs_dir=docs_dir,
-            doc_map_path=Path(project_root)
-            / "colbert_data"
-            / "data"
-            / "doc_map.json",
+            doc_map_path=current().document_manifest,
         )
 
     def retrieve(self, query):
@@ -239,8 +236,8 @@ class PipelineHybridColBERTSelector(DocumentSelector):
 
         self.retriever = HybridColBERTRetriever(
             project_root=project_root,
-            experiment="phase3_colbert",
-            index_name="phase3_colbert_ft",
+            experiment=current().experiment,
+            index_name=current().ft_index,
         )
 
     def retrieve(self, query):
@@ -284,25 +281,9 @@ class PipelineHybridSelector(DocumentSelector):
         if self.model is not None:
             return
 
-        from sentence_transformers import SentenceTransformer
-        self.model = SentenceTransformer("all-MiniLM-L6-v2")
-
-        if self.embeddings_file and os.path.exists(self.embeddings_file):
-            with open(self.embeddings_file, "rb") as f:
-                db = pickle.load(f)
-
-            self.database = []
-            for item in db:
-                filename = os.path.basename(item["path"])
-                normalized_path = os.path.join(self.docs_dir, filename)
-                self.database.append(
-                    {
-                        "embedding": item["embedding"],
-                        "path": normalized_path,
-                    }
-                )
-        else:
-            self.database = []
+        from retrieval.embedding_retriever import resources
+        self.model, rows = resources()
+        self.database = [{"embedding": embedding, "path": path} for embedding, path in rows]
 
     def _cosine_similarity(self, a, b):
         return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
@@ -763,11 +744,11 @@ def build_selector(project_root: Path, docs_dir: str, embeddings_file: str):
         )
 
     if mode == "bm25_colbert":
-        colbert_fusion_index = os.getenv("COLBERT_FUSION_INDEX_NAME", "phase3_colbert_zero")
+        colbert_fusion_index = current().zero_index
         print(f"RETRIEVER_MODE: bm25_colbert -> PipelineBM25ColBERTSelector ({colbert_fusion_index})")
         return PipelineBM25ColBERTSelector(
             project_root=project_root,
-            experiment="phase3_colbert",
+            experiment=current().experiment,
             index_name=colbert_fusion_index,
         )
 
@@ -775,16 +756,16 @@ def build_selector(project_root: Path, docs_dir: str, embeddings_file: str):
         print("RETRIEVER_MODE: colbert_zero -> PipelineColBERTSelector (phase3_colbert_zero)")
         return PipelineColBERTSelector(
             project_root=project_root,
-            experiment="phase3_colbert",
-            index_name="phase3_colbert_zero",
+            experiment=current().experiment,
+            index_name=current().zero_index,
         )
 
     if mode == "colbert_ft":
         print("RETRIEVER_MODE: colbert_ft -> PipelineColBERTSelector (phase3_colbert_ft)")
         return PipelineColBERTSelector(
             project_root=project_root,
-            experiment="phase3_colbert",
-            index_name="phase3_colbert_ft",
+            experiment=current().experiment,
+            index_name=current().ft_index,
         )
     if mode == "hybrid_colbert":
         print("RETRIEVER_MODE: hybrid_colbert -> PipelineHybridColBERTSelector (phase3_colbert_ft)")
@@ -793,7 +774,7 @@ def build_selector(project_root: Path, docs_dir: str, embeddings_file: str):
         )
 
     raise ValueError(
-        f"Unknown RETRIEVER_MODE={RETRIEVER_MODE!r}. "
+        f"Unknown RETRIEVER_MODE={current().retriever!r}. "
         "Use hybrid, bm25, bm25_colbert, hybrid_colbert, colbert_zero, colbert, or colbert_ft."
     )
 
@@ -803,15 +784,27 @@ def build_selector(project_root: Path, docs_dir: str, embeddings_file: str):
 
 def main():
     parser = argparse.ArgumentParser(description="Evaluate Phase 3 on Multi-Collection Benchmark.")
-    parser.add_argument("--benchmark", default="../Structured-generation/nl2structure/guidance_pipeline/benchmark/benchmark_all.jsonl", help="Path to the JSONL benchmark file.")
+    add_arguments(parser)
+    parser.add_argument("--benchmark", dest="dataset_path", help="Alias for --dataset-path")
     parser.add_argument("--limit", type=int, default=0, help="Optional limit on count of examples to evaluate.")
-    parser.add_argument("--output-dir", default="evaluation", help="Directory where evaluation outputs are written.")
     parser.add_argument("--debug", action="store_true", help="Enable verbose debug prints.")
     parser.add_argument("--shuffle", action="store_true", help="Shuffle benchmark cases before running.")
     parser.add_argument("--seed", type=int, default=42, help="Shuffling seed.")
     args = parser.parse_args()
 
-    os.makedirs(args.output_dir, exist_ok=True)
+    with using(from_args(args, defaults={"retriever": "hybrid", "decoder_profile": "parser_state"})):
+        run_benchmark(args)
+
+
+def run_benchmark(args):
+    cfg = current()
+    cfg.validate_model()
+    required(cfg.dataset_path, "dataset_path")
+    required(cfg.docs_root, "docs_root", directory=True)
+    if cfg.decoder_profile != "parser_state":
+        raise ValueError("This historical benchmark requires decoder_profile=parser_state")
+    args.benchmark = cfg.dataset_path
+    args.output_dir = cfg.output_dir
     start_run_time = time.time()
 
     # Load benchmark cases
@@ -834,33 +827,8 @@ def main():
     total_samples = len(cases)
     print(f"Loaded {total_samples} samples for evaluation.")
 
-    # Auto-resolve fallbacks for documents and embeddings
-    default_docs_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "Structured-generation", "nl2structure", "guidance_pipeline", "docs"))
-    docs_dir = os.getenv("ANSIBLE_DOCS_DIR")
-    if not docs_dir:
-        if os.path.isdir(default_docs_dir):
-            docs_dir = default_docs_dir
-        else:
-            docs_dir = "PLACEHOLDER_ANSIBLE_DOCS_DIR"
-
-    default_embeddings_file = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "ansible_embeddings.pkl"))
-    embeddings_file = os.getenv("ANSIBLE_EMBEDDINGS_FILE")
-    if not embeddings_file:
-        if os.path.exists(default_embeddings_file):
-            embeddings_file = default_embeddings_file
-        else:
-            embeddings_file = "PLACEHOLDER_EMBEDDINGS_FILE"
-
-    print(f"ANSIBLE_DOCS_DIR: {docs_dir}")
-    print(f"ANSIBLE_EMBEDDINGS_FILE: {embeddings_file}")
-
-    # Instantiate Pluggable Selector
-    project_root = Path(__file__).resolve().parents[1]
-    selector = build_selector(
-        project_root=project_root,
-        docs_dir=docs_dir,
-        embeddings_file=embeddings_file,
-    )
+    selector = build_selector(Path(__file__).resolve().parents[1], str(cfg.docs_root), str(cfg.embeddings_path))
+    cfg.output_dir.mkdir(parents=True, exist_ok=False)
 
     # Initialize variables for metric tracking
     results = []
