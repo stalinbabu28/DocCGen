@@ -1,0 +1,530 @@
+{
+ "collection": "amazon.aws",
+ "module": "autoscaling_group",
+ "short_description": "Create or delete AWS AutoScaling Groups (ASGs)",
+ "options": {
+  "access_key": {
+   "aliases": [
+    "aws_access_key_id",
+    "aws_access_key",
+    "ec2_access_key"
+   ],
+   "description": [
+    "AWS access key ID.",
+    "See the AWS documentation for more information about access tokens U(https://docs.aws.amazon.com/general/latest/gr/aws-sec-cred-types.html#access-keys-and-secret-access-keys).",
+    "The C(AWS_ACCESS_KEY_ID), C(AWS_ACCESS_KEY) or C(EC2_ACCESS_KEY) environment variables may also be used in decreasing order of preference.  Prior to release 6.0.0 these environment variables will be ignored if the I(profile) parameter is passed.  After release 6.0.0 I(access_key) will always fall back to the environment variables if set.",
+    "The I(aws_access_key) and I(profile) options are mutually exclusive.",
+    "The I(aws_access_key_id) alias was added in release 5.1.0 for consistency with the AWS botocore SDK.",
+    "The I(ec2_access_key) alias has been deprecated and will be removed in a release after 2024-12-01.",
+    "Support for the C(EC2_ACCESS_KEY) environment variable has been deprecated and will be removed in a release after 2024-12-01."
+   ],
+   "type": "str"
+  },
+  "availability_zones": {
+   "description": [
+    "List of availability zone names in which to create the group.",
+    "Defaults to all the availability zones in the region if I(vpc_zone_identifier) is not set."
+   ],
+   "elements": "str",
+   "type": "list"
+  },
+  "aws_ca_bundle": {
+   "description": [
+    "The location of a CA Bundle to use when validating SSL certificates.",
+    "The C(AWS_CA_BUNDLE) environment variable may also be used."
+   ],
+   "type": "path"
+  },
+  "aws_config": {
+   "description": [
+    "A dictionary to modify the botocore configuration.",
+    "Parameters can be found in the AWS documentation U(https://botocore.amazonaws.com/v1/documentation/api/latest/reference/config.html#botocore.config.Config)."
+   ],
+   "type": "dict"
+  },
+  "debug_botocore_endpoint_logs": {
+   "default": false,
+   "description": [
+    "Use a C(botocore.endpoint) logger to parse the unique (rather than total) C(\"resource:action\") API calls made during a task, outputing the set to the resource_actions key in the task results. Use the C(aws_resource_action) callback to output to total list made during a playbook.",
+    "The C(ANSIBLE_DEBUG_BOTOCORE_LOGS) environment variable may also be used."
+   ],
+   "type": "bool"
+  },
+  "decrement_desired_capacity": {
+   "default": false,
+   "description": [
+    "Indicates whether the AutoScalingGroup decrements the desired capacity value by the number of instances detached."
+   ],
+   "type": "bool",
+   "version_added": "3.2.0",
+   "version_added_collection": "community.aws"
+  },
+  "default_cooldown": {
+   "default": 300,
+   "description": [
+    "The number of seconds after a scaling activity completes before another can begin."
+   ],
+   "type": "int"
+  },
+  "desired_capacity": {
+   "description": [
+    "Desired number of instances in group, if unspecified then the current group value will be used."
+   ],
+   "type": "int"
+  },
+  "detach_instances": {
+   "default": [],
+   "description": [
+    "Removes one or more instances from the specified AutoScalingGroup.",
+    "If I(decrement_desired_capacity) flag is not set, new instance(s) are launched to replace the detached instance(s).",
+    "If a Classic Load Balancer is attached to the AutoScalingGroup, the instances are also deregistered from the load balancer.",
+    "If there are target groups attached to the AutoScalingGroup, the instances are also deregistered from the target groups."
+   ],
+   "elements": "str",
+   "type": "list",
+   "version_added": "3.2.0",
+   "version_added_collection": "community.aws"
+  },
+  "endpoint_url": {
+   "aliases": [
+    "ec2_url",
+    "aws_endpoint_url",
+    "s3_url"
+   ],
+   "description": [
+    "URL to connect to instead of the default AWS endpoints.  While this can be used to connection to other AWS-compatible services the amazon.aws and community.aws collections are only tested against AWS.",
+    "The  C(AWS_URL) or C(EC2_URL) environment variables may also be used, in decreasing order of preference.",
+    "The I(ec2_url) and I(s3_url) aliases have been deprecated and will be removed in a release after 2024-12-01.",
+    "Support for the C(EC2_URL) environment variable has been deprecated and will be removed in a release after 2024-12-01."
+   ],
+   "type": "str"
+  },
+  "health_check_period": {
+   "default": 300,
+   "description": [
+    "Length of time in seconds after a new EC2 instance comes into service that Auto Scaling starts checking its health."
+   ],
+   "required": false,
+   "type": "int"
+  },
+  "health_check_type": {
+   "choices": [
+    "EC2",
+    "ELB"
+   ],
+   "default": "EC2",
+   "description": [
+    "The service you want the health status from, Amazon EC2 or Elastic Load Balancer."
+   ],
+   "required": false,
+   "type": "str"
+  },
+  "launch_config_name": {
+   "description": [
+    "Name of the Launch configuration to use for the group. See the community.aws.autoscaling_launch_config) module for managing these.",
+    "If unspecified then the current group value will be used.  One of I(launch_config_name) or I(launch_template) must be provided."
+   ],
+   "type": "str"
+  },
+  "launch_template": {
+   "description": [
+    "Dictionary describing the Launch Template to use"
+   ],
+   "suboptions": {
+    "launch_template_id": {
+     "description": [
+      "The id of the launch template. Only one of I(launch_template_name) or I(launch_template_id) is required."
+     ],
+     "type": "str"
+    },
+    "launch_template_name": {
+     "description": [
+      "The name of the launch template. Only one of I(launch_template_name) or I(launch_template_id) is required."
+     ],
+     "type": "str"
+    },
+    "version": {
+     "description": [
+      "The version number of the launch template to use.",
+      "Defaults to latest version if not provided."
+     ],
+     "type": "str"
+    }
+   },
+   "type": "dict"
+  },
+  "lc_check": {
+   "default": true,
+   "description": [
+    "Check to make sure instances that are being replaced with I(replace_instances) do not already have the current I(launch_config)."
+   ],
+   "type": "bool"
+  },
+  "load_balancers": {
+   "description": [
+    "List of ELB names to use for the group. Use for classic load balancers."
+   ],
+   "elements": "str",
+   "type": "list"
+  },
+  "lt_check": {
+   "default": true,
+   "description": [
+    "Check to make sure instances that are being replaced with I(replace_instances) do not already have the current I(launch_template or I(launch_template) I(version)."
+   ],
+   "type": "bool"
+  },
+  "max_instance_lifetime": {
+   "description": [
+    "The maximum amount of time, in seconds, that an instance can be in service.",
+    "Maximum instance lifetime must be equal to 0, between 604800 and 31536000 seconds (inclusive), or not specified.",
+    "Value of 0 removes lifetime restriction."
+   ],
+   "type": "int"
+  },
+  "max_size": {
+   "description": [
+    "Maximum number of instances in group, if unspecified then the current group value will be used."
+   ],
+   "type": "int"
+  },
+  "metrics_collection": {
+   "default": false,
+   "description": [
+    "Enable ASG metrics collection."
+   ],
+   "type": "bool"
+  },
+  "metrics_granularity": {
+   "default": "1Minute",
+   "description": [
+    "When I(metrics_collection=true) this will determine the granularity of metrics collected by CloudWatch."
+   ],
+   "type": "str"
+  },
+  "metrics_list": {
+   "default": [
+    "GroupMinSize",
+    "GroupMaxSize",
+    "GroupDesiredCapacity",
+    "GroupInServiceInstances",
+    "GroupPendingInstances",
+    "GroupStandbyInstances",
+    "GroupTerminatingInstances",
+    "GroupTotalInstances"
+   ],
+   "description": [
+    "List of autoscaling metrics to collect when I(metrics_collection=true)."
+   ],
+   "elements": "str",
+   "type": "list"
+  },
+  "min_size": {
+   "description": [
+    "Minimum number of instances in group, if unspecified then the current group value will be used."
+   ],
+   "type": "int"
+  },
+  "mixed_instances_policy": {
+   "description": [
+    "A mixed instance policy to use for the ASG.",
+    "Only used when the ASG is configured to use a Launch Template (I(launch_template)).",
+    "See also U(https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/aws-properties-autoscaling-autoscalinggroup-mixedinstancespolicy.html)"
+   ],
+   "required": false,
+   "suboptions": {
+    "instance_types": {
+     "description": [
+      "A list of instance_types."
+     ],
+     "elements": "str",
+     "required": false,
+     "type": "list"
+    },
+    "instances_distribution": {
+     "description": [
+      "Specifies the distribution of On-Demand Instances and Spot Instances, the maximum price to pay for Spot Instances, and how the Auto Scaling group allocates instance types to fulfill On-Demand and Spot capacity.",
+      "See also U(https://docs.aws.amazon.com/autoscaling/ec2/APIReference/API_InstancesDistribution.html)"
+     ],
+     "required": false,
+     "suboptions": {
+      "on_demand_allocation_strategy": {
+       "description": [
+        "Indicates how to allocate instance types to fulfill On-Demand capacity."
+       ],
+       "required": false,
+       "type": "str",
+       "version_added": "1.5.0",
+       "version_added_collection": "community.aws"
+      },
+      "on_demand_base_capacity": {
+       "description": [
+        "The minimum amount of the Auto Scaling group's capacity that must be fulfilled by On-Demand Instances. This base portion is provisioned first as your group scales.",
+        "Default if not set is 0. If you leave it set to 0, On-Demand Instances are launched as a percentage of the Auto Scaling group's desired capacity, per the OnDemandPercentageAboveBaseCapacity setting."
+       ],
+       "required": false,
+       "type": "int",
+       "version_added": "1.5.0",
+       "version_added_collection": "community.aws"
+      },
+      "on_demand_percentage_above_base_capacity": {
+       "description": [
+        "Controls the percentages of On-Demand Instances and Spot Instances for your additional capacity beyond OnDemandBaseCapacity.",
+        "Default if not set is 100. If you leave it set to 100, the percentages are 100% for On-Demand Instances and 0% for Spot Instances.",
+        "Valid range: 0 to 100"
+       ],
+       "required": false,
+       "type": "int",
+       "version_added": "1.5.0",
+       "version_added_collection": "community.aws"
+      },
+      "spot_allocation_strategy": {
+       "description": [
+        "Indicates how to allocate instances across Spot Instance pools."
+       ],
+       "required": false,
+       "type": "str",
+       "version_added": "1.5.0",
+       "version_added_collection": "community.aws"
+      },
+      "spot_instance_pools": {
+       "description": [
+        "The number of Spot Instance pools across which to allocate your Spot Instances. The Spot pools are determined from the different instance types in the Overrides array of LaunchTemplate. Default if not set is 2.",
+        "Used only when the Spot allocation strategy is lowest-price.",
+        "Valid Range: Minimum value of 1. Maximum value of 20."
+       ],
+       "required": false,
+       "type": "int",
+       "version_added": "1.5.0",
+       "version_added_collection": "community.aws"
+      },
+      "spot_max_price": {
+       "description": [
+        "The maximum price per unit hour that you are willing to pay for a Spot Instance.",
+        "If you leave the value of this parameter blank (which is the default), the maximum Spot price is set at the On-Demand price.",
+        "To remove a value that you previously set, include the parameter but leave the value blank."
+       ],
+       "required": false,
+       "type": "str",
+       "version_added": "1.5.0",
+       "version_added_collection": "community.aws"
+      }
+     },
+     "type": "dict",
+     "version_added": "1.5.0",
+     "version_added_collection": "community.aws"
+    }
+   },
+   "type": "dict"
+  },
+  "name": {
+   "description": [
+    "Unique name for group to be created or deleted."
+   ],
+   "required": true,
+   "type": "str"
+  },
+  "notification_topic": {
+   "description": [
+    "A SNS topic ARN to send auto scaling notifications to."
+   ],
+   "type": "str"
+  },
+  "notification_types": {
+   "default": [
+    "autoscaling:EC2_INSTANCE_LAUNCH",
+    "autoscaling:EC2_INSTANCE_LAUNCH_ERROR",
+    "autoscaling:EC2_INSTANCE_TERMINATE",
+    "autoscaling:EC2_INSTANCE_TERMINATE_ERROR"
+   ],
+   "description": [
+    "A list of auto scaling events to trigger notifications on."
+   ],
+   "elements": "str",
+   "required": false,
+   "type": "list"
+  },
+  "placement_group": {
+   "description": [
+    "Physical location of your cluster placement group created in Amazon EC2."
+   ],
+   "type": "str"
+  },
+  "profile": {
+   "aliases": [
+    "aws_profile"
+   ],
+   "description": [
+    "A named AWS profile to use for authentication.",
+    "See the AWS documentation for more information about named profiles U(https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-profiles.html).",
+    "The C(AWS_PROFILE) environment variable may also be used.  Prior to release 6.0.0 the C(AWS_PROFILE) environment variable will be ignored if any of I(access_key), I(secret_key), or I(session_token) are passed.  After release 6.0.0 I(profile) will always fall back to the C(AWS_PROFILE) environment variable if set.",
+    "The I(profile) option is mutually exclusive with the I(aws_access_key), I(aws_secret_key) and I(security_token) options."
+   ],
+   "type": "str"
+  },
+  "purge_tags": {
+   "default": false,
+   "description": [
+    "If C(true), existing tags will be purged from the resource to match exactly what is defined by I(tags) parameter.",
+    "If the I(tags) parameter is not set then tags will not be modified."
+   ],
+   "type": "bool",
+   "version_added": "3.2.0",
+   "version_added_collection": "community.aws"
+  },
+  "region": {
+   "aliases": [
+    "aws_region",
+    "ec2_region"
+   ],
+   "description": [
+    "The AWS region to use.",
+    "For global services such as IAM, Route53 and CloudFront, I(region) is ignored.",
+    "The C(AWS_REGION) or C(EC2_REGION) environment variables may also be used.",
+    "See the Amazon AWS documentation for more information U(http://docs.aws.amazon.com/general/latest/gr/rande.html#ec2_region).",
+    "The C(ec2_region) alias has been deprecated and will be removed in a release after 2024-12-01",
+    "Support for the C(EC2_REGION) environment variable has been deprecated and will be removed in a release after 2024-12-01."
+   ],
+   "type": "str"
+  },
+  "replace_all_instances": {
+   "default": false,
+   "description": [
+    "In a rolling fashion, replace all instances that used the old launch configuration with one from the new launch configuration. It increases the ASG size by I(replace_batch_size), waits for the new instances to be up and running. After that, it terminates a batch of old instances, waits for the replacements, and repeats, until all old instances are replaced. Once that's done the ASG size is reduced back to the expected size."
+   ],
+   "type": "bool"
+  },
+  "replace_batch_size": {
+   "default": 1,
+   "description": [
+    "Number of instances you'd like to replace at a time.  Used with I(replace_all_instances)."
+   ],
+   "required": false,
+   "type": "int"
+  },
+  "replace_instances": {
+   "default": [],
+   "description": [
+    "List of I(instance_ids) belonging to the named AutoScalingGroup that you would like to terminate and be replaced with instances matching the current launch configuration."
+   ],
+   "elements": "str",
+   "type": "list"
+  },
+  "secret_key": {
+   "aliases": [
+    "aws_secret_access_key",
+    "aws_secret_key",
+    "ec2_secret_key"
+   ],
+   "description": [
+    "AWS secret access key.",
+    "See the AWS documentation for more information about access tokens U(https://docs.aws.amazon.com/general/latest/gr/aws-sec-cred-types.html#access-keys-and-secret-access-keys).",
+    "The C(AWS_SECRET_ACCESS_KEY), C(AWS_SECRET_KEY), or C(EC2_SECRET_KEY) environment variables may also be used in decreasing order of preference.  Prior to release 6.0.0 these environment variables will be ignored if the I(profile) parameter is passed.  After release 6.0.0 I(secret_key) will always fall back to the environment variables if set.",
+    "The I(secret_key) and I(profile) options are mutually exclusive.",
+    "The I(aws_secret_access_key) alias was added in release 5.1.0 for consistency with the AWS botocore SDK.",
+    "The I(ec2_secret_key) alias has been deprecated and will be removed in a release after 2024-12-01.",
+    "Support for the C(EC2_SECRET_KEY) environment variable has been deprecated and will be removed in a release after 2024-12-01."
+   ],
+   "type": "str"
+  },
+  "session_token": {
+   "aliases": [
+    "aws_session_token",
+    "security_token",
+    "aws_security_token",
+    "access_token"
+   ],
+   "description": [
+    "AWS STS session token for use with temporary credentials.",
+    "See the AWS documentation for more information about access tokens U(https://docs.aws.amazon.com/general/latest/gr/aws-sec-cred-types.html#access-keys-and-secret-access-keys).",
+    "The C(AWS_SESSION_TOKEN), C(AWS_SECURITY_TOKEN) or C(EC2_SECURITY_TOKEN) environment variables may also be used in decreasing order of preference. Prior to release 6.0.0 these environment variables will be ignored if the I(profile) parameter is passed.  After release 6.0.0 I(session_token) will always fall back to the environment variables if set.",
+    "The I(security_token) and I(profile) options are mutually exclusive.",
+    "Aliases I(aws_session_token) and I(session_token) were added in release 3.2.0, with the parameter being renamed from I(security_token) to I(session_token) in release 6.0.0.",
+    "The I(security_token), I(aws_security_token), and I(access_token) aliases have been deprecated and will be removed in a release after 2024-12-01.",
+    "Support for the C(EC2_SECRET_KEY) and C(AWS_SECURITY_TOKEN) environment variables has been deprecated and will be removed in a release after 2024-12-01."
+   ],
+   "type": "str"
+  },
+  "state": {
+   "choices": [
+    "present",
+    "absent"
+   ],
+   "default": "present",
+   "description": [
+    "Register or deregister the instance."
+   ],
+   "type": "str"
+  },
+  "suspend_processes": {
+   "default": [],
+   "description": [
+    "A list of scaling processes to suspend.",
+    "Valid values include:",
+    "C(Launch), C(Terminate), C(HealthCheck), C(ReplaceUnhealthy), C(AZRebalance), C(AlarmNotification), C(ScheduledActions), C(AddToLoadBalancer)",
+    "Full documentation of valid values can be found in the AWS documentation:",
+    "U(https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-suspend-resume-processes.html)"
+   ],
+   "elements": "str",
+   "type": "list"
+  },
+  "tags": {
+   "default": [],
+   "description": [
+    "A list of tags to add to the Auto Scale Group.",
+    "Optional key is I(propagate_at_launch), which defaults to true.",
+    "When I(propagate_at_launch) is true the tags will be propagated to the Instances created."
+   ],
+   "elements": "dict",
+   "type": "list"
+  },
+  "target_group_arns": {
+   "description": [
+    "List of target group ARNs to use for the group. Use for application load balancers."
+   ],
+   "elements": "str",
+   "type": "list"
+  },
+  "termination_policies": {
+   "default": "Default",
+   "description": [
+    "An ordered list of criteria used for selecting instances to be removed from the Auto Scaling group when reducing capacity.",
+    "Using I(termination_policies=Default) when modifying an existing AutoScalingGroup will result in the existing policy being retained instead of changed to C(Default).",
+    "Valid values include: C(Default), C(OldestInstance), C(NewestInstance), C(OldestLaunchConfiguration), C(ClosestToNextInstanceHour)",
+    "Full documentation of valid values can be found in the AWS documentation:",
+    "U(https://docs.aws.amazon.com/autoscaling/ec2/userguide/as-instance-termination.html#custom-termination-policy)"
+   ],
+   "elements": "str",
+   "type": "list"
+  },
+  "validate_certs": {
+   "default": true,
+   "description": [
+    "When set to C(false), SSL certificates will not be validated for communication with the AWS APIs.",
+    "Setting I(validate_certs=false) is strongly discouraged, as an alternative, consider setting I(aws_ca_bundle) instead."
+   ],
+   "type": "bool"
+  },
+  "vpc_zone_identifier": {
+   "description": [
+    "List of VPC subnets to use"
+   ],
+   "elements": "str",
+   "type": "list"
+  },
+  "wait_for_instances": {
+   "default": true,
+   "description": [
+    "Wait for the ASG instances to be in a ready state before exiting.  If instances are behind an ELB, it will wait until the ELB determines all instances have a lifecycle_state of  \"InService\" and  a health_status of \"Healthy\"."
+   ],
+   "type": "bool"
+  },
+  "wait_timeout": {
+   "default": 300,
+   "description": [
+    "How long to wait for instances to become viable when replaced.  If you experience the error \"Waited too long for ELB instances to be healthy\", try increasing this value."
+   ],
+   "type": "int"
+  }
+ }
+}

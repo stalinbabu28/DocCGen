@@ -3,6 +3,7 @@
 > **Corrected 2026-12-08** after checking both paper versions: indentation backtracking is a paper requirement, and "Base+IR" is a constrained module selection, not document prompting. See `audit/16_PAPER_DISCREPANCIES.md`.
 
 > **Phase 2 started 2026-12-08:** frozen data v1, leakage checks and BM25 are done; ColBERT evaluation is not. See `PHASE2_DATA.md`.
+> **Phase 3 added 2026-12-08:** new schemas, templates and validator, not yet wired into the pipeline; no dependency data in the docs. See `PHASE3_SCHEMA.md`. Task keywords are allowed after module arguments (owner decision).
 
 ## Project overview
 

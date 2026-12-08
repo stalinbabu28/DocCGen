@@ -1,0 +1,80 @@
+{
+ "collection": "ansible.builtin",
+ "module": "command",
+ "short_description": "Execute commands on targets",
+ "options": {
+  "argv": {
+   "description": [
+    "Passes the command as a list rather than a string.",
+    "Use C(argv) to avoid quoting values that would otherwise be interpreted incorrectly (for example \"user name\").",
+    "Only the string (free form) or the list (argv) form can be provided, not both.  One or the other must be provided."
+   ],
+   "elements": "str",
+   "type": "list",
+   "version_added": "2.6",
+   "version_added_collection": "ansible.builtin"
+  },
+  "chdir": {
+   "description": [
+    "Change into this directory before running the command."
+   ],
+   "type": "path",
+   "version_added": "0.6",
+   "version_added_collection": "ansible.builtin"
+  },
+  "cmd": {
+   "description": [
+    "The command to run."
+   ],
+   "type": "str"
+  },
+  "creates": {
+   "description": [
+    "A filename or (since 2.0) glob pattern. If a matching file already exists, this step B(will not) be run.",
+    "This is checked before I(removes) is checked."
+   ],
+   "type": "path"
+  },
+  "free_form": {
+   "description": [
+    "The command module takes a free form string as a command to run.",
+    "There is no actual parameter named 'free form'."
+   ]
+  },
+  "removes": {
+   "description": [
+    "A filename or (since 2.0) glob pattern. If a matching file exists, this step B(will) be run.",
+    "This is checked after I(creates) is checked."
+   ],
+   "type": "path",
+   "version_added": "0.8",
+   "version_added_collection": "ansible.builtin"
+  },
+  "stdin": {
+   "description": [
+    "Set the stdin of the command directly to the specified value."
+   ],
+   "type": "str",
+   "version_added": "2.4",
+   "version_added_collection": "ansible.builtin"
+  },
+  "stdin_add_newline": {
+   "default": true,
+   "description": [
+    "If set to C(true), append a newline to stdin data."
+   ],
+   "type": "bool",
+   "version_added": "2.8",
+   "version_added_collection": "ansible.builtin"
+  },
+  "strip_empty_ends": {
+   "default": true,
+   "description": [
+    "Strip empty lines from the end of stdout/stderr in result."
+   ],
+   "type": "bool",
+   "version_added": "2.8",
+   "version_added_collection": "ansible.builtin"
+  }
+ }
+}

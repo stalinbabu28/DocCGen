@@ -1,0 +1,51 @@
+{
+ "collection": "community.general",
+ "module": "make",
+ "short_description": "Run targets in a Makefile",
+ "options": {
+  "chdir": {
+   "description": [
+    "Change to this directory before running make."
+   ],
+   "required": true,
+   "type": "path"
+  },
+  "file": {
+   "description": [
+    "Use a custom Makefile."
+   ],
+   "type": "path"
+  },
+  "jobs": {
+   "description": [
+    "Set the number of make jobs to run concurrently.",
+    "Typically if set, this would be the number of processors and/or threads available to the machine.",
+    "This is not supported by all make implementations."
+   ],
+   "type": "int",
+   "version_added": "2.0.0",
+   "version_added_collection": "community.general"
+  },
+  "make": {
+   "description": [
+    "Use a specific make binary."
+   ],
+   "type": "path",
+   "version_added": "0.2.0",
+   "version_added_collection": "community.general"
+  },
+  "params": {
+   "description": [
+    "Any extra parameters to pass to make."
+   ],
+   "type": "dict"
+  },
+  "target": {
+   "description": [
+    "The target to run.",
+    "Typically this would be something like C(install),C(test) or C(all).\""
+   ],
+   "type": "str"
+  }
+ }
+}
