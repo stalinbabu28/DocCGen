@@ -63,3 +63,16 @@ phase3withcolbert.tar.gz
 *.DS_Store
 
 EVAL_HARNESS_GUIDE.md
+
+# Model weights and caches (kept outside the repository, ignored in case they are copied in)
+*.safetensors
+*.ckpt
+*.onnx
+models/
+hf_cache/
+AI_Models/
+.venv/
+venv/
+
+# Keep the pinned GPU environment file despite *.txt above
+!requirements-gpu.txt

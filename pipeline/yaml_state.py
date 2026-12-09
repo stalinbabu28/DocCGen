@@ -11,6 +11,7 @@ anchors, comments or flow collections other than "[]" and "{}".
 import json
 import re
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
 import yaml
 
@@ -75,8 +76,15 @@ def keyword_spec(kind):
 
 
 # Scalar recognizers.
+def _unwritable(text):
+    """Control characters, line separators and the replacement character of a partial byte."""
+    return any(ord(c) < 32 or c in "\x7f\x85\u2028\u2029\ufeff\ufffd" for c in text)
+
+
 def _quoted(text):
     """(is a legal prefix, is complete) for a one-line quoted scalar."""
+    if _unwritable(text):
+        return False, False
     quote, body, index = text[0], text[1:], 0
     while index < len(body):
         char = body[index]
@@ -299,14 +307,53 @@ def _forcing(state):
     return state.force and bool(state.frames[-1].missing())
 
 
+@lru_cache(maxsize=None)
+def key_forms(name):
+    """How a key must be written: bare, or quoted when YAML would read it as another type."""
+    try:
+        bare = list(yaml.safe_load(f"{name}: 1")) == [name]
+    except (yaml.YAMLError, ValueError, TypeError):
+        bare = False
+    if bare:
+        return (name,)
+    return ("'" + name.replace("'", "''") + "'", json.dumps(name, ensure_ascii=False))
+
+
+_KEY_CACHE = {}
+
+
 def _key_choices(state):
-    """Spellings that may be written now: {spelling: (canonical name, Spec)}."""
+    """Spellings that may be written now: {spelling: (canonical name, Spec)}.
+
+    The answer depends only on the open frame, the template and two flags, not on the characters
+    typed so far, yet decoding asks for it once per character of every candidate token. It is
+    therefore cached per (frame, template, flags). The cache holds the frame and the templates so
+    their ids cannot be reused, and is dropped when it grows large.
+    """
+    return _key_entry(state)[0]
+
+
+def _key_entry(state):
+    frame = state.frames[-1]
+    key = (id(frame), state.force, state.template, id(state.templates), state.string_arguments)
+    entry = _KEY_CACHE.get(key)
+    if entry is None:
+        if len(_KEY_CACHE) > 4096:
+            _KEY_CACHE.clear()
+        choices = _compute_key_choices(state)
+        prefixes = {name[:i] for name in choices for i in range(len(name) + 1)}
+        entry = _KEY_CACHE[key] = (choices, prefixes, frame, state.templates)
+    return entry
+
+
+def _compute_key_choices(state):
     frame = state.frames[-1]
     result = {}
     for spelling, option in _table(frame.options).items():
         if option.name in frame.used or (_forcing(state) and not option.required):
             continue
-        result[spelling] = (option.name, spec_of(option))
+        for form in key_forms(spelling):
+            result[form] = (option.name, spec_of(option))
     if frame.keywords and not _forcing(state):
         for name in keyword_names(state):
             if name in frame.used:
@@ -325,7 +372,7 @@ def _key_choices(state):
 
 def _key_prefix(state, text):
     frame = state.frames[-1]
-    if any(name.startswith(text) for name in _key_choices(state)):
+    if text in _key_entry(state)[1]:  # text is a prefix of some spelling that may be written now
         return True
     return frame.open and not _forcing(state) and bool(KEY.match(text))
 

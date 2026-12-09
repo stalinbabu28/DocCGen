@@ -1,22 +1,30 @@
 """Greedy constrained decoding over k retrieved templates (paper section 3.4, A.1.4).
 
 The model is any object with:
-    vocabulary      list of token strings, indexed by token id
-    eos_id          int
-    encode(text)    token ids
+    vocabulary      list of token strings, indexed by token id; "" marks a token that
+                    carries no text (special tokens) and is never written
+    eos_ids         tuple of end ids (eos_id, a single int, is accepted instead)
+    encode(text)    token ids of the whole context for the text generated so far
     scores(ids)     one logit per vocabulary entry for the next token
     reset()         drop cached state (called after a rewind)
+
+Greedy choice over the allowed tokens equals the best-scoring token that the grammar
+accepts, so tokens are tried in score order and the first legal one wins. verify=True
+also runs the exhaustive scan and fails if the two ever disagree.
 
 The paper profile has no hints, placeholders, field retries or query heuristics.
 """
 from dataclasses import dataclass, field, replace
 
+import numpy as np
 import yaml
 
 from pipeline import yaml_state as grammar
+from pipeline.scoring import top_token
 from pipeline.templates import Layout
 
 NEG_INF = float("-inf")
+CHUNKS = (32, 512)  # how many top tokens to rank before ranking the whole vocabulary
 
 
 @dataclass
@@ -37,8 +45,25 @@ def mask(logits, allowed):
 
 
 def greedy(logits):
-    best = max(range(len(logits)), key=lambda i: (logits[i], -i))
-    return best
+    return max(range(len(logits)), key=lambda i: (logits[i], -i))
+
+
+def ranked(logits):
+    """Token ids by descending score, ties by lower id, produced lazily in growing chunks."""
+    logits = np.asarray(logits, dtype=np.float64)
+    size, done = len(logits), 0
+    for chunk in CHUNKS + (size,):
+        if chunk >= size:
+            order = np.lexsort((np.arange(size), -logits))
+        else:
+            threshold = np.partition(logits, size - chunk)[size - chunk]
+            candidates = np.nonzero(logits >= threshold)[0]  # every tie at the cut is kept
+            order = candidates[np.lexsort((candidates, -logits[candidates]))]
+        for token in order[done:]:
+            yield int(token)
+        done = len(order)
+        if done >= size:
+            return
 
 
 def closest(columns, wanted):
@@ -47,10 +72,51 @@ def closest(columns, wanted):
 
 
 class Decoder:
-    def __init__(self, model, max_tokens=512):
+    def __init__(self, model, max_tokens=512, verify=False):
         self.model = model
         self.max_tokens = max_tokens
-        self.tree = grammar.trie(model.vocabulary, skip={model.eos_id})
+        self.verify = verify
+        eos = getattr(model, "eos_ids", None)
+        self.eos = tuple(eos) if eos is not None else (model.eos_id,)
+        self._tree = None
+
+    @property
+    def tree(self):
+        if self._tree is None:
+            self._tree = grammar.trie(self.model.vocabulary, skip=set(self.eos))
+        return self._tree
+
+    def choose(self, state, logits, locked):
+        """(token id, tokens examined) of the best-scoring legal token, or (None, examined)."""
+        vocabulary, can_end = self.model.vocabulary, grammar.can_end(state)
+        examined = 0
+        chosen = None
+        for token in ranked(logits):
+            examined += 1
+            if token in self.eos:
+                if can_end:
+                    chosen = token
+                    break
+                continue
+            text = vocabulary[token]
+            if not text or (locked and text.startswith(" ")):
+                continue
+            if grammar.advance(state, text) is not None:
+                chosen = token
+                break
+        if self.verify:
+            self._check(state, logits, locked, can_end, chosen)
+        return chosen, examined
+
+    def _check(self, state, logits, locked, can_end, chosen):
+        allowed = grammar.allowed_tokens(state, self.tree)
+        if locked:
+            allowed = [i for i in allowed if not self.model.vocabulary[i].startswith(" ")]
+        if can_end:
+            allowed += list(self.eos)
+        expected = max(allowed, key=lambda i: (logits[i], -i)) if allowed else None
+        if expected != chosen:
+            raise AssertionError(f"fast path chose {chosen}, exhaustive scan {expected}")
 
     def run(self, templates, layout: Layout):
         initial = grammar.start(templates, layout)
@@ -108,19 +174,20 @@ class Decoder:
             chosen = state.templates[state.template] if state.template >= 0 else None
             return Result(status, full, text, chosen and chosen.module, chosen and chosen.spelling, used, trace)
 
+        vocabulary = self.model.vocabulary
         while used < self.max_tokens:
-            logits = list(self.model.scores(ids))
-            if len(logits) != len(self.model.vocabulary):
+            logits = np.asarray(self.model.scores(ids), dtype=np.float64)
+            if len(logits) != len(vocabulary):
                 raise ValueError("Model returned a score vector of the wrong size")
             used += 1
-            raw = greedy(logits)
+            raw = top_token(logits)
             at_line = state.phase == "line"
 
             # A completion attempt, detected by end of sequence (and, at a line start, by a
             # blank line or text outdented past the task).
-            ending = raw == self.model.eos_id
-            if at_line and not ending and not locked:
-                text = self.model.vocabulary[raw]
+            ending = raw in self.eos
+            text = vocabulary[raw]
+            if at_line and not ending and not locked and text:  # special tokens carry no text
                 content = text.lstrip(" ")
                 column = state.column + len(text) - len(content)
                 if content:
@@ -143,7 +210,7 @@ class Decoder:
             # end request is simply masked instead of rewinding again.
             if ending and not locked:
                 if grammar.can_end(state):
-                    trace.append({"kind": "eos"})
+                    trace.append({"kind": "eos", "token": raw})
                     return result("complete")
                 if state.phase in ("value", "module") and grammar.feed(state, "\n"):
                     write("\n", "forced_newline")
@@ -151,19 +218,14 @@ class Decoder:
                     rewind(None, "required_fields_missing")
                     continue
 
-            allowed = grammar.allowed_tokens(state, self.tree)
-            if locked:
-                allowed = [i for i in allowed if not self.model.vocabulary[i].startswith(" ")]
-            if grammar.can_end(state):
-                allowed.append(self.model.eos_id)
-            if not allowed:
+            token, examined = self.choose(state, logits, locked)
+            if token is None:
                 return result("dead_end")
-            token = greedy(mask(logits, allowed))
-            if token == self.model.eos_id:
-                trace.append({"kind": "eos", "allowed": len(allowed)})
+            if token in self.eos:
+                trace.append({"kind": "eos", "token": token, "examined": examined})
                 return result("complete")
             ids.append(token)
             locked = False
-            write(self.model.vocabulary[token], "token", token=token, allowed=len(allowed),
+            write(vocabulary[token], "token", token=token, examined=examined,
                   **({"masked_choice": raw} if raw != token else {}))
         return result("budget_exhausted")

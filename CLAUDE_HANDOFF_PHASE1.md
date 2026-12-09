@@ -5,6 +5,7 @@
 > **Phase 2 started 2026-12-08:** frozen data v1, leakage checks and BM25 are done; ColBERT evaluation is not. See `PHASE2_DATA.md`.
 > **Phase 3 added 2026-12-08:** new schemas, templates and validator, not yet wired into the pipeline; no dependency data in the docs. See `PHASE3_SCHEMA.md`. Task keywords are allowed after module arguments (owner decision).
 > **Phase 4 added 2026-12-08:** constrained decoder built and tested with mock scores only; not wired in. Phase 5 (real model) is next. See `PHASE4_DECODER.md`.
+> **Phase 5 started 2026-12-09:** real model (Qwen2.5-Coder-3B, 4-bit) completed raw, oracle and DocCGen smoke runs on 5 tasks each; no pilot yet; speed is the open problem. See `PHASE5_MODELS.md`.
 
 ## Project overview
 

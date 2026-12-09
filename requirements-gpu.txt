@@ -1,0 +1,13 @@
+# GPU experiment environment (Python 3.11, Windows, CUDA 12.8 build of PyTorch).
+# Install torch first: pip install torch==2.11.0 --index-url https://download.pytorch.org/whl/cu128
+accelerate==1.16.0
+bitsandbytes==0.50.2
+kernels==0.19.1
+numpy==2.4.6
+psutil==7.2.2
+PyYAML==6.0.4
+rank-bm25==0.2.2
+safetensors==0.8.0
+tokenizers==0.23.3
+torch==2.11.0+cu128
+transformers==5.27.0
