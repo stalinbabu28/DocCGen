@@ -216,12 +216,14 @@ def run(config, output, adapter, final=False, resume=False, log=print):
     tasks = select_tasks(data_dir, config["split"], config["part"], config["n"], config["seed"])
     settings = Settings(config["arm"], config["k"], config["prefill"], config["max_new_tokens"])
     info_path = Path(config["model_path"]) / "DOWNLOAD_INFO.json"
+    weights_path = Path(config["model_path"]) / "WEIGHTS_SHA256.json"  # written by scripts.hash_weights
     meta = {"config": config, "data_manifest_sha256": manifest_sha256(data_dir / "manifest.json"),
             "data_claim": manifest["claim"], "task_ids": [t["id"] for t in tasks],
             "model": json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else None,
             "paths": paths or {k: {"config": None, "base": None, "resolved": config[k], "source": "direct"}
                                for k in MACHINE_KEYS},
             "docs": docs_fingerprint(config["docs_root"]),
+            "weights_sha256": json.loads(weights_path.read_text(encoding="utf-8")) if weights_path.exists() else None,
             "loaded": getattr(getattr(adapter, "loaded", None), "__dict__", None),
             "adapter": type(adapter).__name__,
             "started": datetime.now(timezone.utc).isoformat(), "environment": environment(adapter),
@@ -265,7 +267,7 @@ def run(config, output, adapter, final=False, resume=False, log=print):
             try:
                 record = generate(adapter, catalog, task, settings, gold_module=task["gold_module"])
             except Exception as error:  # recorded, never dropped: the task stays in the results as a failure
-                record = {"id": task["id"], "arm": settings.arm, "k": settings.k if settings.arm == "doccgen" else None,
+                record = {"id": task["id"], "arm": settings.arm, "k": settings.k if settings.arm in ("doccgen", "ir") else None,
                           "query": task["query"], "status": "exception", "output": "", "steps": 0, "generated_tokens": 0,
                           "error": f"{type(error).__name__}: {error}", "traceback": traceback.format_exc(),
                           "candidates": [], "gold_rank": None, "latency_seconds": round(time.perf_counter() - tick, 4)}

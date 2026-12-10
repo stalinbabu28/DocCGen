@@ -1,0 +1,5 @@
+# The "Base + IR" ablation (paper 5.2); analysis pre-declared in PRE_REG_IR_ARM.md.
+# Compare with the vm_pilot150_b* runs made on the same machine.
+configs/qwen25coder3b_ir_k1_pilot150.json   vm_pilot150_ir_k1
+configs/qwen25coder3b_ir_k3_pilot150.json   vm_pilot150_ir_k3
+configs/qwen25coder3b_ir_k10_pilot150.json  vm_pilot150_ir_k10

@@ -29,13 +29,14 @@ CHUNKS = (32, 512)  # how many top tokens to rank before ranking the whole vocab
 
 @dataclass
 class Result:
-    status: str  # complete, budget_exhausted, dead_end, invalid_yaml
+    status: str  # complete, budget_exhausted, dead_end, invalid_yaml; selected (selection_only)
     text: str  # prompt plus generated task
     generated: str
     module: str | None
     spelling: str | None
     tokens_used: int
     trace: list = field(default_factory=list)
+    ids: list = field(default_factory=list)  # model context, filled only for status "selected"
 
 
 def mask(logits, allowed):
@@ -118,7 +119,8 @@ class Decoder:
         if expected != chosen:
             raise AssertionError(f"fast path chose {chosen}, exhaustive scan {expected}")
 
-    def run(self, templates, layout: Layout):
+    def run(self, templates, layout: Layout, selection_only=False):
+        """Constrained generation. selection_only stops once one template's module line is written."""
         initial = grammar.start(templates, layout)
         self.model.reset()
         out, trace, used = "", [], 0
@@ -176,6 +178,8 @@ class Decoder:
 
         vocabulary = self.model.vocabulary
         while used < self.max_tokens:
+            if selection_only and state.phase != "select":
+                break
             logits = np.asarray(self.model.scores(ids), dtype=np.float64)
             if len(logits) != len(vocabulary):
                 raise ValueError("Model returned a score vector of the wrong size")
@@ -228,4 +232,7 @@ class Decoder:
             locked = False
             write(vocabulary[token], "token", token=token, examined=examined,
                   **({"masked_choice": raw} if raw != token else {}))
+        if selection_only and state.phase != "select":
+            chosen = state.templates[state.template]
+            return Result("selected", layout.prompt + out, out, chosen.module, chosen.spelling, used, trace, ids)
         return result("budget_exhausted")

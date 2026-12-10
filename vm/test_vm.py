@@ -94,6 +94,11 @@ class Queue(Sandbox):
         jobs = queue_logic.parse_queue(VM / "example_queue.txt", root=REPO)
         self.assertEqual(jobs, [(f"configs/qwen25coder3b_{a}_pilot150.json", f"vm_pilot150_{a}", False) for a in PILOT])
 
+    def test_ir_queue_is_the_three_ablation_arms(self):
+        jobs = queue_logic.parse_queue(VM / "ir_queue.txt", root=REPO)
+        self.assertEqual(jobs, [(f"configs/qwen25coder3b_ir_k{k}_pilot150.json", f"vm_pilot150_ir_k{k}", False)
+                                for k in (1, 3, 10)])
+
 
 class Decide(Sandbox):
     def test_fresh_resume_and_skip(self):

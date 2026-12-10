@@ -15,7 +15,7 @@ from evaluation.run_experiment import ROOT, load_config, select_tasks
 
 ARMS = ("raw", "c_oracle", "b1_k1", "b2_k3", "b3_k10")
 EXPECTED = {"raw": ("raw", 1), "c_oracle": ("oracle", 1), "b1_k1": ("doccgen", 1), "b2_k3": ("doccgen", 3),
-            "b3_k10": ("doccgen", 10)}
+            "b3_k10": ("doccgen", 10), "ir_k1": ("ir", 1), "ir_k3": ("ir", 3), "ir_k10": ("ir", 10)}
 SHARED = ("model_path", "quantization", "cuda_graph", "data_dir", "docs_root", "split", "part", "seed",
           "max_new_tokens", "max_context", "corpus_scope", "n", "prefill")
 
@@ -24,19 +24,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--prefix", default="pilot150_")
+    parser.add_argument("--arms", nargs="+", default=list(ARMS), choices=list(EXPECTED),
+                        help="arms to check (default: the five pilot arms)")
     args = parser.parse_args()
     problems, configs = [], {}
-    for name in ARMS:
+    for name in args.arms:
         path = ROOT / "configs" / f"qwen25coder3b_{name}_pilot150.json"
         configs[name] = load_config(path)
-    first = configs[ARMS[0]]
+    first = configs[args.arms[0]]
     for name, config in configs.items():
         arm, k = EXPECTED[name]
         if config["arm"] != arm or (arm == "doccgen" and config["k"] != k):
             problems.append(f"{name}: arm/k is {config['arm']}/{config['k']}, expected {arm}/{k}")
         for key in SHARED:
             if config[key] != first[key]:
-                problems.append(f"{name}: {key} differs from {ARMS[0]}: {config[key]!r} vs {first[key]!r}")
+                problems.append(f"{name}: {key} differs from {args.arms[0]}: {config[key]!r} vs {first[key]!r}")
         if config["part"] != "valid" or config["split"] != "ood":
             problems.append(f"{name}: must use the OOD validation part, not {config['split']}/{config['part']}")
         if not config["cuda_graph"] or config["quantization"] != "nf4":
@@ -51,12 +53,12 @@ def main():
         problems.append(f"docs_root missing: {first['docs_root']}")
     id_sets = {name: [t["id"] for t in select_tasks(c["data_dir"], c["split"], c["part"], c["n"], c["seed"])]
                for name, c in configs.items()}
-    reference = id_sets[ARMS[0]]
+    reference = id_sets[args.arms[0]]
     if len(reference) != first["n"] or len(set(reference)) != len(reference):
         problems.append(f"expected {first['n']} distinct task ids, got {len(reference)}/{len(set(reference))}")
     for name, ids in id_sets.items():
         if ids != reference:
-            problems.append(f"{name}: task ids differ from {ARMS[0]}")
+            problems.append(f"{name}: task ids differ from {args.arms[0]}")
     splits = {r["id"]: r["split"] for r in map(json.loads, Path(first["data_dir"], f"split_{first['split']}.jsonl").read_text(
         encoding="utf-8").splitlines())}
     if any(splits[i] != "valid" for i in reference):
