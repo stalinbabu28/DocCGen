@@ -8,6 +8,7 @@ Outputs never overwrite an earlier run: the directory must be new (or --resume c
 
 Machine paths: DOCCGEN_MODEL_PATH and DOCCGEN_DOCS_ROOT, or the untracked configs/local.json,
 override model_path and docs_root from the config (environment first, then local.json).
+--final is refused on every machine unless DOCCGEN_ALLOW_FINAL=1 is set.
 """
 import argparse
 import hashlib
@@ -194,7 +195,13 @@ def environment(adapter):
             "gpu": gpu, "git": git_state()}
 
 
+def check_final_allowed(final):
+    if final and os.environ.get("DOCCGEN_ALLOW_FINAL") != "1":
+        raise PermissionError("--final is blocked; set DOCCGEN_ALLOW_FINAL=1 for the one deliberate final run")
+
+
 def run(config, output, adapter, final=False, resume=False, log=print):
+    check_final_allowed(final)
     if config["part"] == "test" and not final:
         raise PermissionError("The test part is locked; pass --final to use it")
     output = Path(output)
@@ -353,6 +360,7 @@ def main():
         return
     if not (args.config and args.output):
         parser.error("--config and --output are required")
+    check_final_allowed(args.final)  # before the model is loaded
     config = load_config(args.config)
     if config["cuda_graph"]:
         from pipeline.graph_adapter import GraphAdapter as Adapter

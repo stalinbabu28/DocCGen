@@ -1,0 +1,7 @@
+# One job per line: <config path from the repository root> <output name under outputs/experiments/> [--final]
+# The five 150-task pilot arms, in the order of the original pilot: A, C, B1, B2, B3.
+configs/qwen25coder3b_raw_pilot150.json       vm_pilot150_raw
+configs/qwen25coder3b_c_oracle_pilot150.json  vm_pilot150_c_oracle
+configs/qwen25coder3b_b1_k1_pilot150.json     vm_pilot150_b1_k1
+configs/qwen25coder3b_b2_k3_pilot150.json     vm_pilot150_b2_k3
+configs/qwen25coder3b_b3_k10_pilot150.json    vm_pilot150_b3_k10

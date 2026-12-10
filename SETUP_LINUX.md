@@ -126,3 +126,62 @@ tar czf ~/doccgen/outputs-$(date +%Y%m%d-%H%M).tar.gz -C ~/doccgen/repo outputs
 ```
 
 Then copy the archive to the laptop with `gcloud compute scp`. Unpack it into a separate folder so it cannot overwrite the laptop's own `outputs/`. Stop the VM when it is idle.
+
+## 9. One-command pipeline (`vm/`)
+
+For the Deep Learning VM image on Ubuntu 22.04 with a Spot L4. This **replaces** the manual environment in section 1 (the environment is `~/envs/doccgen`, built with `uv`) and automates sections 5, 6 and 8. Sections 2 (files to copy) and 7 (rules) still apply. Not yet run on a real VM.
+
+### Once
+
+Cloud side, before the first run:
+
+- Create the VM with the `cloud-platform` access scope (the default scopes cannot write to Cloud Storage), and Spot termination action **Stop**, so the disk survives a preemption.
+- Create the bucket in `asia-east1` and turn on object versioning: backups never delete remote files, but a later run with the same output name overwrites them.
+
+```bash
+gcloud storage buckets create gs://BUCKET --location=asia-east1
+gcloud storage buckets update gs://BUCKET --versioning
+```
+
+On the VM, with the repository at `~/doccgen/repo` and the model and documents copied as in section 2:
+
+```bash
+cd ~/doccgen/repo
+bash vm/setup_vm.sh              # Python 3.11 env, packages, GPU and 4-bit checks
+cp vm/vm.env.example vm/vm.env   # then set BUCKET and check the paths
+bash vm/install_idle_stop.sh     # shut down after 30 idle minutes (IDLE_MINUTES in vm.env)
+```
+
+`setup_vm.sh` writes the package list to `vm/env_lock_<date>.txt`; `pip` is not installed in this environment.
+
+### Every run
+
+On the VM, this is the tmux command:
+
+```bash
+cd ~/doccgen/repo
+tmux new-session -d -s doccgen 'bash vm/run_queue.sh vm/example_queue.txt'
+tmux attach -t doccgen           # detach with Ctrl-b then d
+```
+
+Or from the laptop (needs the gcloud CLI, signed in, with the project set):
+
+```powershell
+.\vm\start_and_run.ps1 -Instance VM_NAME           # add -NoShutdown to keep the VM up
+.\vm\fetch_results.ps1 -Bucket BUCKET              # later; skips runs already in outputs\
+```
+
+Run `gcloud compute ssh VM_NAME` by hand once first, so that the SSH key and host prompts are out of the way. The user name that command logs in as must be the one whose home holds `~/doccgen`.
+
+What `run_queue.sh` does: checks the bucket is writable, runs the test suite (no job runs if it fails), then for each queue line starts, resumes or skips the job, backs it up to `gs://BUCKET/<hostname>/`, and finally shuts the VM down. Add `NO_SHUTDOWN=1` in front of the command to keep it running.
+
+- **First run on a new VM:** use `NO_SHUTDOWN=1`. The test suite has never run on Linux or on an L4, and a failure would otherwise shut the VM down before you can read it.
+- **After a preemption:** start the VM and run the same command again. Do not `git pull` while a job is half done; the resume check would refuse it.
+- **Shutdown:** setup errors (missing `vm.env`, unwritable bucket, bad queue) and Ctrl-C leave the VM running; the idle timer stops it later. Failed tests or jobs still shut it down.
+- **Job limit:** `JOB_TIMEOUT_HOURS` in `vm.env` (default 6, 0 = off) stops a longer job, counts it as failed and continues the queue.
+- **Uptime limit:** `MAX_UPTIME_HOURS` in `vm.env` (default 24, 0 = off) makes the idle timer back up and shut the VM down, even while busy.
+- **Idle timer:** it also applies while you work on the VM without using the GPU. Pause it with `sudo systemctl stop doccgen-idle.timer`.
+- **Final test run:** `--final` is now blocked on every machine unless `DOCCGEN_ALLOW_FINAL=1`. In a queue, add `--final` after the output name and start with `ALLOW_FINAL=1 bash vm/run_queue.sh <queue>`; setting it in `vm.env` has no effect.
+- **Report:** `python -B -m evaluation.pilot_report --prefix vm_pilot150_ --out outputs/vm_pilot --name vm_pilot`. Keep `--out` different from `outputs/pilot` so the laptop pilot report is not overwritten. It stops if the arms did not all run on one hostname and GPU.
+
+Tests for the pipeline itself (no GPU or cloud needed): `python -B -m unittest discover -s vm`.

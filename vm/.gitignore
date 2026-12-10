@@ -1,0 +1,6 @@
+# Machine settings and per-machine package lists stay out of Git.
+vm.env
+env_lock_*.txt
+__pycache__/
+# The repository ignores *.txt; queue files are meant to be tracked.
+!example_queue.txt

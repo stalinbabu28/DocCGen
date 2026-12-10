@@ -78,8 +78,26 @@ def load(prefix):
     return runs
 
 
+def same_machine(runs):
+    """The one (hostname, GPU) every arm ran on; stops the report if there is not exactly one.
+
+    Runs recorded before meta.json had a "machine" field give the GPU name only.
+    """
+    machines = {}
+    for arm in ARMS:
+        meta = runs[arm]["meta"]
+        if "machine" in meta:
+            machines[arm] = (meta["machine"].get("hostname"), meta["machine"].get("gpu"))
+        else:
+            machines[arm] = (None, (meta["environment"].get("gpu") or "").split(",")[0] or None)
+    if len(set(machines.values())) != 1 or machines[ARMS[0]][1] is None:
+        listed = "\n".join(f"  {arm}: hostname={host!r} gpu={gpu!r}" for arm, (host, gpu) in machines.items())
+        raise SystemExit("REFUSING TO REPORT: the arms did not all run on one known machine\n" + listed)
+    return {"hostname": machines[ARMS[0]][0], "gpu": machines[ARMS[0]][1]}
+
+
 def integrity(runs):
-    notes, problems = {}, []
+    notes, problems = {"machine": same_machine(runs)}, []
     ids = {arm: runs[arm]["meta"]["task_ids"] for arm in ARMS}
     notes["same_task_ids_in_every_arm"] = all(ids[a] == ids["raw"] for a in ARMS)
     notes["tasks_per_arm"] = {a: len(ids[a]) for a in ARMS}

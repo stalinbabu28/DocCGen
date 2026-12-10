@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from evaluation import run_experiment
+from evaluation import pilot_report, run_experiment
 from test_phase5_pipeline import StubAdapter, build, config
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -183,6 +183,46 @@ class Resume(Temporary):
         with mock.patch.dict(os.environ, {"DOCCGEN_DOCS_ROOT": str(moved)}):
             run_experiment.rescore(self.output)
         self.assertEqual((self.output / "scores.jsonl").read_bytes(), scores)
+
+
+class FinalGate(Temporary):
+    def attempt(self):
+        docs = build(self.root)
+        return run_experiment.run(config(self.root, docs, arm="raw"), self.root / "final", StubAdapter(),
+                                  final=True, log=quiet)
+
+    def test_final_is_blocked_without_the_variable(self):
+        for value in ("", "0", "true"):
+            with mock.patch.dict(os.environ, {"DOCCGEN_ALLOW_FINAL": value}):
+                with self.assertRaisesRegex(PermissionError, "DOCCGEN_ALLOW_FINAL"):
+                    run_experiment.check_final_allowed(True)
+        with mock.patch.dict(os.environ, {"DOCCGEN_ALLOW_FINAL": ""}):
+            with self.assertRaises(PermissionError):
+                self.attempt()
+        self.assertFalse((self.root / "final").exists())
+
+    def test_the_variable_allows_it_and_other_runs_do_not_need_it(self):
+        run_experiment.check_final_allowed(False)
+        with mock.patch.dict(os.environ, {"DOCCGEN_ALLOW_FINAL": "1"}):
+            run_experiment.check_final_allowed(True)
+
+
+class OneMachine(unittest.TestCase):
+    def runs(self, **different):
+        base = {"machine": {"hostname": "vm", "gpu": "L4"}, "environment": {"gpu": "L4, 1, 2"}}
+        return {arm: {"meta": different.get(arm, base)} for arm in pilot_report.ARMS}
+
+    def test_one_machine_is_accepted_including_older_runs_without_the_field(self):
+        self.assertEqual(pilot_report.same_machine(self.runs()), {"hostname": "vm", "gpu": "L4"})
+        old = {arm: {"meta": {"environment": {"gpu": "RTX 4050, 610.88, 6141 MiB"}}} for arm in pilot_report.ARMS}
+        self.assertEqual(pilot_report.same_machine(old), {"hostname": None, "gpu": "RTX 4050"})
+
+    def test_a_different_host_gpu_or_missing_record_stops_the_report(self):
+        for other in ({"machine": {"hostname": "vm2", "gpu": "L4"}, "environment": {}},
+                      {"machine": {"hostname": "vm", "gpu": "T4"}, "environment": {}},
+                      {"environment": {"gpu": "L4, 1, 2"}}):
+            with self.assertRaisesRegex(SystemExit, "REFUSING"):
+                pilot_report.same_machine(self.runs(raw=other))
 
 
 if __name__ == "__main__":
