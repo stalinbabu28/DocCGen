@@ -13,6 +13,7 @@ import platform
 import subprocess
 import sys
 import time
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -117,7 +118,19 @@ def run(config, output, adapter, final=False, resume=False, log=print):
         for position, task in enumerate(tasks, 1):
             if task["id"] in done:
                 continue
-            record = generate(adapter, catalog, task, settings, gold_module=task["gold_module"])
+            tick = time.perf_counter()
+            try:
+                record = generate(adapter, catalog, task, settings, gold_module=task["gold_module"])
+            except Exception as error:  # recorded, never dropped: the task stays in the results as a failure
+                record = {"id": task["id"], "arm": settings.arm, "k": settings.k if settings.arm == "doccgen" else None,
+                          "query": task["query"], "status": "exception", "output": "", "steps": 0, "generated_tokens": 0,
+                          "error": f"{type(error).__name__}: {error}", "traceback": traceback.format_exc(),
+                          "candidates": [], "gold_rank": None, "latency_seconds": round(time.perf_counter() - tick, 4)}
+                log(f"EXCEPTION on {task['id']}: {record['error']}")
+                try:
+                    adapter.reset()  # the cache may be half-updated
+                except Exception:
+                    pass
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
             handle.flush()
             if position % 10 == 0 or position == len(tasks):

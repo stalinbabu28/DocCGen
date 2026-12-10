@@ -149,6 +149,25 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(summary["module_correct"]["count"], 0)
         self.assertEqual(summary["failure"].get("no_known_module", 0), 4)
 
+    def test_a_crash_is_recorded_as_a_failed_task_and_the_run_continues(self):
+        class Crashing(StubAdapter):
+            def generate_free(self, prompt, limit):
+                self.calls += 1
+                if self.calls == 2:
+                    raise RuntimeError("simulated CUDA failure")
+                return super().generate_free(prompt, limit)
+        summary = run_experiment.run(config(self.root, self.docs, arm="raw"), self.root / "crash", Crashing(),
+                                     log=lambda *_: None)
+        records = [json.loads(l) for l in (self.root / "crash" / "results.jsonl").open()]
+        self.assertEqual(len(records), 4)  # nothing is dropped
+        crashed = [r for r in records if r["status"] == "exception"]
+        self.assertEqual(len(crashed), 1)
+        self.assertIn("simulated CUDA failure", crashed[0]["error"])
+        self.assertIn("Traceback", crashed[0]["traceback"])
+        self.assertEqual(summary["status"]["exception"], 1)
+        self.assertEqual(summary["failure"]["exception"], 1)
+        self.assertEqual(summary["tasks"], 4)  # the denominator still counts the crashed task
+
     def test_selection_is_deterministic_and_nested(self):
         small = run_experiment.select_tasks(self.root / "data", "ood", "valid", 2, "s")
         large = run_experiment.select_tasks(self.root / "data", "ood", "valid", 5, "s")

@@ -139,6 +139,8 @@ def score(record, example, catalog, modules):
                 metrics["exact_match_full"] = metrics["exact_match"] and keywords(task, spelling) == keywords(gold_task, gold_spelling)
                 if not metrics["exact_match"]:
                     out["failure"] = "arguments_differ"
+    if record["status"] == "exception":
+        out["failure"] = "exception"  # generation crashed; every quality metric is false for this task
     out.update(metrics)
     for key in ("latency_seconds", "retrieval_seconds", "forward_passes", "tokens_fed", "prompt_tokens",
                 "generated_tokens", "steps"):

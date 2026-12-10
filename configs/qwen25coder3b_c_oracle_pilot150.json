@@ -1,0 +1,16 @@
+{
+  "model_path": "C:/AI_Models/Qwen2.5-Coder-3B-Instruct",
+  "quantization": "nf4",
+  "cuda_graph": true,
+  "data_dir": "../data_frozen/v1",
+  "docs_root": "../../../Structured-generation/nl2structure/guidance_pipeline/docs",
+  "split": "ood",
+  "part": "valid",
+  "seed": "pilot-1",
+  "max_new_tokens": 256,
+  "max_context": 4096,
+  "corpus_scope": "all",
+  "arm": "oracle",
+  "n": 150,
+  "notes": "Phase 5 validation pilot, 150 tasks: C oracle (diagnostic: the gold module is supplied). Qwen2.5-Coder-3B-Instruct, NF4, CUDA-graph adapter; development (valid) part only"
+}
