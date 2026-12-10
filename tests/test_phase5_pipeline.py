@@ -111,21 +111,21 @@ class EndToEnd(unittest.TestCase):
                 self.assertEqual(summary["yaml_valid"]["count"], 4)
             self.assertGreaterEqual(summary["yaml_valid"]["wilson95"][0], 0.0)
             if arm != "raw":
-                records = [json.loads(l) for l in (self.root / arm / "results.jsonl").read_text().splitlines()]
+                records = [json.loads(l) for l in (self.root / arm / "results.jsonl").read_text(encoding="utf-8").splitlines()]
                 self.assertTrue(all(r["trace"] and r["trace"][0]["kind"] for r in records if r["steps"]))
-            records = [json.loads(l) for l in (self.root / arm / "results.jsonl").open()]
-            scores = [json.loads(l) for l in (self.root / arm / "scores.jsonl").open()]
+            records = [json.loads(l) for l in (self.root / arm / "results.jsonl").open(encoding="utf-8")]
+            scores = [json.loads(l) for l in (self.root / arm / "scores.jsonl").open(encoding="utf-8")]
             self.assertEqual([r["id"] for r in records], [s["id"] for s in scores])
             self.assertTrue(all(r["latency_seconds"] >= 0 and "prompt_tokens" in r for r in records))
-            meta = json.loads((self.root / arm / "meta.json").read_text())
+            meta = json.loads((self.root / arm / "meta.json").read_text(encoding="utf-8"))
             self.assertIn("proxy", meta["label"])
             self.assertEqual(len(meta["task_ids"]), 4)
-        oracle = [json.loads(l) for l in (self.root / "oracle" / "results.jsonl").open()]
+        oracle = [json.loads(l) for l in (self.root / "oracle" / "results.jsonl").open(encoding="utf-8")]
         self.assertTrue(all(r["gold_rank"] == 1 and len(r["candidates"]) == 1 for r in oracle))
-        retrieval = [json.loads(l) for l in (self.root / "doccgen" / "results.jsonl").open()]
+        retrieval = [json.loads(l) for l in (self.root / "doccgen" / "results.jsonl").open(encoding="utf-8")]
         self.assertTrue(all(len(r["candidates"]) <= 3 and "retrieval_top10" in r for r in retrieval))
         self.assertTrue(all("retrieval_top10" not in r for r in oracle))
-        self.assertIn("retrieval_hits@10", json.loads((self.root / "doccgen" / "summary.json").read_text()))
+        self.assertIn("retrieval_hits@10", json.loads((self.root / "doccgen" / "summary.json").read_text(encoding="utf-8")))
 
     def test_gold_module_never_reaches_the_raw_or_retrieval_arms(self):
         seen = []
@@ -158,7 +158,7 @@ class EndToEnd(unittest.TestCase):
                 return super().generate_free(prompt, limit)
         summary = run_experiment.run(config(self.root, self.docs, arm="raw"), self.root / "crash", Crashing(),
                                      log=lambda *_: None)
-        records = [json.loads(l) for l in (self.root / "crash" / "results.jsonl").open()]
+        records = [json.loads(l) for l in (self.root / "crash" / "results.jsonl").open(encoding="utf-8")]
         self.assertEqual(len(records), 4)  # nothing is dropped
         crashed = [r for r in records if r["status"] == "exception"]
         self.assertEqual(len(crashed), 1)
@@ -186,7 +186,7 @@ class EndToEnd(unittest.TestCase):
         again = run_experiment.run(config(self.root, self.docs, arm="raw"), self.root / "once", StubAdapter(),
                                    resume=True, log=lambda *_: None)
         self.assertEqual(again["tasks"], 4)
-        self.assertEqual(len((self.root / "once" / "results.jsonl").read_text().splitlines()), 4)
+        self.assertEqual(len((self.root / "once" / "results.jsonl").read_text(encoding="utf-8").splitlines()), 4)
 
 
 if __name__ == "__main__":

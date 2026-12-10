@@ -29,7 +29,7 @@ class PortabilityTests(unittest.TestCase):
 
     def test_precedence(self):
         named = self.base / "run.json"
-        named.write_text('{"device":"gpu","context_length":1024,"docs_root":"nested/docs"}')
+        named.write_text('{"device":"gpu","context_length":1024,"docs_root":"nested/docs"}', encoding="utf-8")
         cfg = resolve(named, {"context_length": 512}, {"DOCCGEN_CONTEXT_LENGTH": "256", "DOCCGEN_DEVICE": "cpu"})
         self.assertEqual((cfg.context_length, cfg.device, cfg.docs_root), (512, "cpu", self.base / "nested/docs"))
         self.assertEqual(resolve(named, env={}).device, "gpu")
@@ -76,7 +76,7 @@ class PortabilityTests(unittest.TestCase):
         docs = Documents(self.cfg.document_manifest, root)
         self.assertEqual(list(docs.by_pid), [91, 12])
         self.assertEqual(docs.by_pid[12]["source"], str(root / "ansible.builtin.debug.json"))
-        (root / "ansible.builtin.debug.json").write_text("{}")
+        (root / "ansible.builtin.debug.json").write_text("{}", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "hash mismatch"):
             Documents(self.cfg.document_manifest, root)
 
@@ -89,14 +89,14 @@ class PortabilityTests(unittest.TestCase):
         self.assertNotIn("/old/server", json.dumps(data))
         data["documents"][row["module"]]["path"] = "../outside"
         bad = self.base / "bad.json"
-        bad.write_text(json.dumps(data))
+        bad.write_text(json.dumps(data), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "relative document path"):
             Documents(bad, self.cfg.docs_root)
 
     def test_manifest_command_preserves_existing_output(self):
         legacy = self.base / "original.json"
         legacy.write_text(json.dumps([{"source": "/old/path/ansible.builtin.ping.json", "pid": 91,
-                                       "module": "ansible.builtin.ping", "chunk": 0, "text": "ping"}]))
+                                       "module": "ansible.builtin.ping", "chunk": 0, "text": "ping"}]), encoding="utf-8")
         output = self.base / "documents.json"
         cmd = [sys.executable, "-B", "-m", "retrieval.documents", "--legacy-map", str(legacy),
                "--docs-root", str(self.cfg.docs_root), "--output", str(output)]
@@ -116,14 +116,14 @@ class PortabilityTests(unittest.TestCase):
                       collection_path=self.base / "collection.tsv")
         folder = self.base / cfg.experiment / "indexes" / cfg.zero_index
         folder.mkdir(parents=True)
-        (folder / "metadata.json").write_text("{}")
+        (folder / "metadata.json").write_text("{}", encoding="utf-8")
         docs = Documents(cfg.document_manifest, cfg.docs_root)
         collection = {40: docs.by_pid[12]["text"], 3: docs.by_pid[91]["text"]}
-        cfg.collection_path.write_text("\n".join(collection.values()))
+        cfg.collection_path.write_text("\n".join(collection.values()), encoding="utf-8")
         evidence = [{"index_pid": 40, "pid": 12, "text": collection[40]},
                     {"index_pid": 3, "pid": 91, "text": collection[3]}]
         binding = build_binding(cfg, cfg.zero_index, evidence)
-        cfg.passage_map.write_text(json.dumps({cfg.zero_index: binding}))
+        cfg.passage_map.write_text(json.dumps({cfg.zero_index: binding}), encoding="utf-8")
         searcher = SimpleNamespace(collection=collection, search=lambda query, k: ([40, 3], [1, 2], [0.9, 0.8]))
         with using(cfg), patch("retrieval.colbert_retriever.open_searcher", return_value=searcher):
             ret = ColBERTRetriever()
@@ -136,7 +136,7 @@ class PortabilityTests(unittest.TestCase):
             searcher.search = lambda query, k: ([999], [1], [0.5])
             with self.assertRaisesRegex(ValueError, "Unmapped search PID"):
                 ret.retrieve("debug")
-        (folder / "metadata.json").write_text('{"changed":true}')
+        (folder / "metadata.json").write_text('{"changed":true}', encoding="utf-8")
         with using(cfg), self.assertRaisesRegex(ValueError, "binding mismatch"):
             index_rows(cfg.zero_index)
         with self.assertRaisesRegex(ValueError, "Incomplete index evidence"):
@@ -155,7 +155,7 @@ class PortabilityTests(unittest.TestCase):
             self.assertEqual(current(), self.cfg)
 
     def test_cli_from_other_directory(self):
-        env = {**os.environ, "PYTHONPATH": str(ROOT)}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("DOCCGEN_")} | {"PYTHONPATH": str(ROOT)}
         result = subprocess.run([sys.executable, "-B", "-m", "pipeline.local_probe",
                                  "--config", str(FIX / "mock.json"), "--query", "ping", "--pid", "91"],
                                 cwd=self.base, env=env, capture_output=True, text=True, check=True)

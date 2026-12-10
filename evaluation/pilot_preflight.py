@@ -44,7 +44,7 @@ def main():
         if (ROOT / "outputs" / "experiments" / f"{args.prefix}{name}").exists():
             problems.append(f"{name}: output directory already exists")
     info = Path(first["model_path"]) / "DOWNLOAD_INFO.json"
-    revision = json.loads(info.read_text())["revision"] if info.exists() else None
+    revision = json.loads(info.read_text(encoding="utf-8"))["revision"] if info.exists() else None
     if revision != args.revision:
         problems.append(f"model revision is {revision}, expected {args.revision}")
     if not Path(first["docs_root"]).is_dir():

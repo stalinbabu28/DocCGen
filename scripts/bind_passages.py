@@ -39,9 +39,9 @@ def verify_legacy_index(cfg, index_name):
     with using(cfg):
         docs = catalog()
     index = cfg.index_root / cfg.experiment / "indexes" / index_name
-    meta = json.loads((index / "metadata.json").read_text())["config"]
-    shard = json.loads((index / "0.metadata.json").read_text())
-    lengths = json.loads((index / "doclens.0.json").read_text())
+    meta = json.loads((index / "metadata.json").read_text(encoding="utf-8"))["config"]
+    shard = json.loads((index / "0.metadata.json").read_text(encoding="utf-8"))
+    lengths = json.loads((index / "doclens.0.json").read_text(encoding="utf-8"))
     if list(index.glob("doclens.*.json")) != [index / "doclens.0.json"]:
         raise ValueError("Legacy verification supports a single shard")
     if shard["passage_offset"] != 0 or shard["num_passages"] != len(lengths):

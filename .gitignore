@@ -74,5 +74,8 @@ AI_Models/
 .venv/
 venv/
 
+# Per-machine paths
+configs/local.json
+
 # Keep the pinned GPU environment file despite *.txt above
 !requirements-gpu.txt

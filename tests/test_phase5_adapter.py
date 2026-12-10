@@ -10,7 +10,8 @@ def cached_tokenizer():
     os.environ.setdefault("HF_HUB_OFFLINE", "1")
     from pathlib import Path
     from transformers import AutoTokenizer
-    for place in (os.environ.get("DOCCGEN_TEST_TOKENIZER"), "C:/AI_Models/Qwen2.5-Coder-3B-Instruct",
+    for place in (os.environ.get("DOCCGEN_TEST_TOKENIZER"), os.environ.get("DOCCGEN_TEST_MODEL"),
+                  "C:/AI_Models/Qwen2.5-Coder-3B-Instruct",
                   "Xenova/llama-3-tokenizer"):
         if place and (not Path(place).is_absolute() or Path(place).is_dir()):
             try:

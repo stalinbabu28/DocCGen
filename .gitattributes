@@ -1,0 +1,3 @@
+# Frozen data is verified byte for byte against data_frozen/v1/manifest.json, so every
+# checkout, on Windows or Linux, must have LF line endings.
+data_frozen/** text eol=lf

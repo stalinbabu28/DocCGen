@@ -59,7 +59,7 @@ class Phase2(unittest.TestCase):
         self.assertEqual(check_splits.check(self.root / "a")[0], [])
         for split in ("id", "ood"):
             self.assertGreater(first["splits"][split]["test"]["samples"], 0)
-        self.assertNotIn("SECRET", (self.root / "a" / "corpus.jsonl").read_text())
+        self.assertNotIn("SECRET", (self.root / "a" / "corpus.jsonl").read_text(encoding="utf-8"))
 
     def test_existing_version_is_not_overwritten(self):
         self.freeze(pool())

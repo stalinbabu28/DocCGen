@@ -1,0 +1,17 @@
+{
+  "model_path": "C:/AI_Models/Qwen2.5-Coder-3B-Instruct",
+  "quantization": "nf4",
+  "cuda_graph": true,
+  "data_dir": "../data_frozen/v1",
+  "docs_root": "../../../Structured-generation/nl2structure/guidance_pipeline/docs",
+  "split": "ood",
+  "part": "valid",
+  "seed": "pilot-1",
+  "max_new_tokens": 256,
+  "max_context": 4096,
+  "corpus_scope": "all",
+  "arm": "doccgen",
+  "k": 3,
+  "n": 8,
+  "notes": "8-task smoke run for a new machine: arm b2_k3, CUDA-graph adapter; development (valid) part only"
+}

@@ -98,7 +98,7 @@ def main():
     config["cuda_graph"] = not args.no_graph  # this script picks the adapter; the config key is not used here
     report = {"label": args.label, "adapter": type(adapter).__name__, "config": config,
               "model": adapter.loaded.__dict__,
-              "model_download": json.loads(info_path.read_text()) if info_path.exists() else None,
+              "model_download": json.loads(info_path.read_text(encoding="utf-8")) if info_path.exists() else None,
               "timing": timing_summary(records, wall, adapter)}
     outdir = ROOT / "outputs" / "profiling"
     outdir.mkdir(parents=True, exist_ok=True)
