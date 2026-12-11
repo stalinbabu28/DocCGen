@@ -206,11 +206,11 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
 
 ## 7. Most recent work
 
-**Last task:** Plan B phase 1, hardening of `vm/` (section 8, Plan B). Not yet run on Linux or the VM.
+**Last task:** Plan B phase 2, job tickets and boot service (section 8). Not yet run on Linux or the VM.
 
-**Uncommitted** (branch `phase1-portability`, HEAD `70d0e15`):
-- Modified: `vm/` (`run_queue.sh`, `queue_logic.py`, `launch.sh`, `idle_stop.sh`, `install_idle_stop.sh`, `vm.env.example`, `test_vm.py`), `SETUP_LINUX.md`, `HANDOFF.md`.
-- New: `VM_IR_ARM_REPORT.md`.
+**Uncommitted** (branch `phase1-portability`, HEAD `0ec7a44`):
+- Modified: `vm/run_queue.sh`, `vm/.gitignore`, `SETUP_LINUX.md`, `HANDOFF.md`.
+- New: `vm/ticket.py`, `vm/ticket_runner.sh`, `vm/install_ticket_service.sh`, `vm/submit_ticket.ps1`, `vm/ticket_status.ps1`, `vm/ticket_smoke_queue.txt`, `vm/test_tickets.py`.
 
 **Decisions and why:**
 - 150 rather than 300 tasks: speed under throttling was uncertain.
@@ -225,9 +225,9 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
 - `powercfg /getactivescheme` shows "Balanced" even in Windows "Best performance" (that is an overlay, read from the registry).
 
 ## 8. Next steps (each needs the owner's go-ahead)
-1. Commit and push the `vm/` hardening.
-2. On the VM: `git pull`, then `bash vm/install_idle_stop.sh`. Make the two changes in `SETUP_LINUX.md` section 10.
-3. Plan B phase 2 (boot service and job ticket), then the workflow. Each needs approval.
+1. Commit and push the job-ticket work.
+2. On the VM: `git pull`, then `bash vm/install_ticket_service.sh` (and `bash vm/install_idle_stop.sh` if not yet done).
+3. Test job tickets on the VM (`SETUP_LINUX.md` section 11), then the workflow (needs approval).
 4. **Documentation-context, no-constraints arm** to separate retrieval context from constrained decoding.
 5. **Investigate module selection** as separate, pre-declared experiments on validation. Hypothesis (untested): the model wants `ansible` as first token (89 of 105 overrides in B3 on the VM), likely primed by the prompt's `ansible.builtin.package` example. Options: prompt change; the authors' 5-beam template selection.
 6. Add a metric not dependent on matching documentation-example values.
@@ -243,8 +243,12 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
 - The **final test run stays manual**; the workflow has no such option.
 - The **idle guard lives in `/opt/doccgen-guard/`**, outside the checkout.
 - Phase 1 (done, `vm/` only): shutdown and summary on every error, test and backup time limits, `QUEUE_RUN_ID`, progress file, `stale_complete`, `launch.sh` failing on an existing session, installed idle guard.
-- Not built: workflow, boot service, ticket format.
-- Owner to do by hand (`SETUP_LINUX.md` section 10): Google-side maximum run time; a dedicated VM service account limited to the bucket.
+- Phase 2 (done, `vm/`, `SETUP_LINUX.md` section 11): ticket format (schema 1) and lifecycle `pending/ -> claimed/ -> done/ | rejected/` under `gs://BUCKET/<hostname>/tickets/`; boot service `doccgen-ticket.service` running `/opt/doccgen-guard/ticket_runner.sh` once per boot; `submit_ticket.ps1`, `ticket_status.ps1`, `ticket_smoke_queue.txt`.
+  - Claim: `claimed/<id>.json` is created with `--if-generation-match=0`, then the pending copy is removed.
+  - `run_queue.sh` calls `QUEUE_FINISH_HOOK` before shutting down, which moves the ticket to `done/`. A cut-off run stays in `claimed/`; re-run with a **new** ticket.
+  - Queues with `--final` are rejected; the test run stays manual.
+- Not built: the GitHub workflow. Not yet tried on the VM: phase 2.
+- Done by the owner (reported): 12 h Google-side maximum run time; VM service account `doccgen-vm-sa` with only `roles/storage.objectAdmin` on the results bucket.
 
 ## 9. Conventions and gotchas
 - Style: plain Python, dataclasses, `unittest` (no pytest), short docstrings that cite paper sections. Local choices the paper does not specify are labelled "engineering decision".

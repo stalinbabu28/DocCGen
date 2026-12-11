@@ -1,0 +1,3 @@
+# Eight validation tasks, to test job tickets end to end. A finished output counts as done only at
+# the commit that made it: after a new commit, change the output name.
+configs/qwen25coder3b_b2_k3_smoke8_graph.json  ticket_smoke8_b2

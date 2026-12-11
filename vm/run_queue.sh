@@ -7,6 +7,8 @@
 # QUEUE_RUN_ID    names the log, summary and progress files (default: the start time)
 # ALLOW_FINAL=1   permit --final / test-split jobs (command line only; ignored in vm.env)
 # JOB_TIMEOUT_HOURS, TESTS_TIMEOUT_MINUTES, BACKUP_TIMEOUT_MINUTES (vm.env; 0 = no limit)
+# QUEUE_FINISH_HOOK  script run as "<script> complete <run id> <summary>" before shutting down
+#                    (set by ticket_runner.sh)
 #
 # Every exit after the arguments are read writes a summary, tries a backup and shuts the VM down.
 # The one exception: a second run_queue.sh refused by the lock must not stop the first one's VM.
@@ -24,7 +26,8 @@ ENV_FILE="${VM_ENV:-$ROOT/vm/vm.env}"
 allow_final="${ALLOW_FINAL:-0}"
 no_shutdown="${NO_SHUTDOWN:-0}"
 requested_id="${QUEUE_RUN_ID:-}"
-unset QUEUE_RUN_ID
+finish_hook="${QUEUE_FINISH_HOOK:-}"
+unset QUEUE_RUN_ID QUEUE_FINISH_HOOK
 
 cd "$ROOT" || exit 2
 mkdir -p outputs/logs outputs/experiments
@@ -130,6 +133,9 @@ finish() {
             || { explain "final backup" $?; echo "results are still on the VM disk"; }
     else
         echo "WARNING: BUCKET is not known; nothing was backed up"
+    fi
+    if [ -n "$finish_hook" ]; then
+        bounded bash "$finish_hook" complete "$RUN_ID" "$ROOT/$SUMMARY" < /dev/null || explain "finish hook" $?
     fi
     if [ -n "$interrupted" ]; then
         echo "interrupted: not shutting the VM down (idle_stop.sh will if it stays idle)"

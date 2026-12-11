@@ -269,3 +269,69 @@ cd ~/doccgen/repo && gcloud storage rsync --recursive outputs/logs "gs://BUCKET/
 ```
 
 If a storage command fails asking for `storage.buckets.get`, also grant `roles/storage.legacyBucketReader` on the bucket. This has not been tested here.
+
+## 11. Job tickets
+
+A ticket is a small JSON file in the bucket that says which queue to run at which commit. The VM reads it at boot, so nothing has to SSH in. Code: `vm/ticket_runner.sh`, `vm/ticket.py`.
+
+`gs://BUCKET/<vm-hostname>/tickets/` has `pending/`, `claimed/`, `done/` and `rejected/`. Fields: `schema_version` (1), `run_id`, `queue` (`vm/name.txt`), `sha`, `ref` (information only), `requested_at` (UTC), `requested_by`.
+
+At each boot the runner takes the **oldest** pending ticket (others wait for later boots), claims it, checks it, checks out the commit (detached) and runs the queue in tmux session `ticket-<run_id>`. With no pending ticket it does nothing, so a manual boot behaves as before.
+
+It **rejects** a ticket, and shuts the VM down, if: a field is wrong; the `run_id` was used before; the working tree is dirty (ignored files are fine); the commit or queue file does not exist; the queue has any `--final` line; the commit is older than ticket support; or the tmux session already exists. The `--final` check guards against accidents. It does not restrain code on the branch, which runs on the VM as written.
+
+### Install (on the VM, once, and again after the runner changes)
+
+```bash
+cd ~/doccgen/repo
+bash vm/install_ticket_service.sh      # copies to /opt/doccgen-guard, enables doccgen-ticket.service
+cat /opt/doccgen-guard/TICKET_VERSION
+```
+
+The installed copy is what runs; checking out another branch does not change it. Turn it off with `sudo systemctl disable doccgen-ticket.service`.
+
+### Manual test (from the laptop, PowerShell)
+
+Needs the gcloud CLI, signed in, with the project set. Commit and push first.
+
+1. Make sure the VM is stopped.
+2. Submit the eight-task smoke queue and start the VM:
+   ```powershell
+   $env:DOCCGEN_BUCKET = "your-bucket-name"
+   .\vm\submit_ticket.ps1 -Queue vm/ticket_smoke_queue.txt -Start
+   ```
+   The script refuses a dirty tree, a commit that is not on `origin`, and `--final` lines. `-Sha` and `-Ref` pick another commit.
+3. Watch with the run id it printed:
+   ```powershell
+   .\vm\ticket_status.ps1 -RunId <run_id>
+   ```
+4. Expected: `claimed` with progress, then `done` with `"state": "completed"`, and the VM stops by itself.
+5. Check: `gcloud compute instances describe doccgen-vm --zone=asia-east1-b --format="value(status)"` shows `TERMINATED`.
+
+The smoke output is called `ticket_smoke8_b2`. At the same commit a second ticket skips it; at a newer commit it is reported `stale_complete`, so change the name in the queue file.
+
+`NO_SHUTDOWN=1 bash /opt/doccgen-guard/ticket_runner.sh` runs the runner by hand and keeps the VM up after a rejection. An accepted queue still shuts the VM down when it ends.
+
+### Reading tickets and problems
+
+```powershell
+.\vm\ticket_status.ps1 -RunId <run_id>          # state, reason, progress, summary
+gcloud storage ls "gs://BUCKET/doccgen-vm/tickets/rejected/"
+gcloud storage cat "gs://BUCKET/doccgen-vm/tickets/rejected/<run_id>.json"
+```
+
+A rejected ticket has a `reason` field. The runner's log is `logs/ticket_<run_id>.log` in the bucket (also `journalctl -u doccgen-ticket` on the VM). If a `run_id` was already used, the original summary is kept and the new one is `logs/ticket_rejected_<run_id>_<time>.summary.txt`.
+
+- **`pending` and the VM is running:** tickets are read only at boot. Stop and start the VM.
+- **`claimed` and the VM is stopped:** the run was cut off (preemption, the 12-hour limit, or a signal). Submit a **new** ticket for the same queue and commit (`-Sha <sha>`). Partial jobs resume; finished jobs are skipped. The old ticket stays in `claimed/`.
+
+### Using the VM by hand after a ticket
+
+A ticket leaves the repository at a detached commit, where `git pull` fails. Return to the branch with:
+
+```bash
+cd ~/doccgen/repo
+git checkout phase1-portability && git pull
+```
+
+The ticket runner does not need this: it fetches and checks out the ticket's commit itself.

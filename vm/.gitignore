@@ -5,3 +5,4 @@ __pycache__/
 # The repository ignores *.txt; queue files are meant to be tracked.
 !example_queue.txt
 !ir_queue.txt
+!ticket_smoke_queue.txt
