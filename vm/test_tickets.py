@@ -132,7 +132,9 @@ class Pieces(unittest.TestCase):
     def test_the_smoke_queue_is_valid_and_not_final(self):
         import queue_logic
         jobs = queue_logic.parse_queue(VM / "ticket_smoke_queue.txt", root=REPO)
-        self.assertEqual(jobs, [("configs/qwen25coder3b_b2_k3_smoke8_graph.json", "ticket_smoke8_b2", False)])
+        ((config, name, final),) = jobs  # the output name changes between tests
+        self.assertEqual((config, final), ("configs/qwen25coder3b_b2_k3_smoke8_graph.json", False))
+        self.assertTrue(name.startswith("ticket_smoke8_b2"), name)
 
 
 class Repository(Sandbox):

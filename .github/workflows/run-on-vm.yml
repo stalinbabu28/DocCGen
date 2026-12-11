@@ -1,0 +1,71 @@
+# Run a queue on the GPU VM through a job ticket. Started by hand only; each run needs the approval
+# of the "vm-runs" environment. Setup: GCP_SETUP_ACTIONS.md. The logic is in vm/gha_watch.py.
+#
+# The settings may be repository variables or secrets of the same name. Secrets are masked in the
+# public run log; variables are printed there.
+name: Run on VM
+
+on:
+  workflow_dispatch:
+    inputs:
+      queue:
+        description: "Queue file, for example vm/ticket_smoke_queue.txt"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: run-on-vm
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-24.04
+    environment: vm-runs
+    timeout-minutes: 345
+    env:
+      GCP_PROJECT: ${{ secrets.GCP_PROJECT || vars.GCP_PROJECT }}
+      GCP_WIF_PROVIDER: ${{ secrets.GCP_WIF_PROVIDER || vars.GCP_WIF_PROVIDER }}
+      GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT || vars.GCP_SERVICE_ACCOUNT }}
+      VM_NAME: ${{ secrets.VM_NAME || vars.VM_NAME }}
+      VM_ZONE: ${{ secrets.VM_ZONE || vars.VM_ZONE }}
+      BUCKET: ${{ secrets.BUCKET || vars.BUCKET }}
+      VM_HOST: ${{ secrets.VM_HOST || vars.VM_HOST }}
+      QUEUE: ${{ inputs.queue }}
+    steps:
+      - name: Check out this commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the queue (before any cloud login)
+        run: python3 -B vm/gha_watch.py validate
+
+      - name: Sign in to Google Cloud
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093  # v3.0.0
+        with:
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_SERVICE_ACCOUNT }}
+          project_id: ${{ env.GCP_PROJECT }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db  # v3.0.1
+
+      - name: Require a stopped VM
+        run: python3 -B vm/gha_watch.py wait-vm
+
+      - name: Submit the ticket
+        run: python3 -B vm/gha_watch.py submit
+
+      - name: Start the VM
+        run: python3 -B vm/gha_watch.py start
+
+      - name: Watch the run
+        run: python3 -B vm/gha_watch.py watch
+
+      - name: Clean up
+        if: always()
+        run: python3 -B vm/gha_watch.py cleanup

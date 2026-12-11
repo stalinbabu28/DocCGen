@@ -206,11 +206,11 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
 
 ## 7. Most recent work
 
-**Last task:** Plan B phase 2, job tickets and boot service (section 8). Not yet run on Linux or the VM.
+**Last task:** Plan B phase 3, the GitHub workflow (section 8). Not yet run on GitHub or against GCP.
 
-**Uncommitted** (branch `phase1-portability`, HEAD `0ec7a44`):
-- Modified: `vm/run_queue.sh`, `vm/.gitignore`, `SETUP_LINUX.md`, `HANDOFF.md`.
-- New: `vm/ticket.py`, `vm/ticket_runner.sh`, `vm/install_ticket_service.sh`, `vm/submit_ticket.ps1`, `vm/ticket_status.ps1`, `vm/ticket_smoke_queue.txt`, `vm/test_tickets.py`.
+**Uncommitted** (branch `phase1-portability`, HEAD `f487bb6`):
+- Modified: `vm/test_tickets.py`, `HANDOFF.md`.
+- New: `.github/workflows/run-on-vm.yml`, `vm/gha_watch.py`, `vm/test_gha.py`, `GCP_SETUP_ACTIONS.md`.
 
 **Decisions and why:**
 - 150 rather than 300 tasks: speed under throttling was uncertain.
@@ -225,9 +225,9 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
 - `powercfg /getactivescheme` shows "Balanced" even in Windows "Best performance" (that is an overlay, read from the registry).
 
 ## 8. Next steps (each needs the owner's go-ahead)
-1. Commit and push the job-ticket work.
-2. On the VM: `git pull`, then `bash vm/install_ticket_service.sh` (and `bash vm/install_idle_stop.sh` if not yet done).
-3. Test job tickets on the VM (`SETUP_LINUX.md` section 11), then the workflow (needs approval).
+1. Commit and push phase 3; do `GCP_SETUP_ACTIONS.md` parts 0-3 (environment before the workflow reaches GitHub).
+2. Merge to `main`, then the first workflow test (`GCP_SETUP_ACTIONS.md` part 4).
+3. Return to the research steps below.
 4. **Documentation-context, no-constraints arm** to separate retrieval context from constrained decoding.
 5. **Investigate module selection** as separate, pre-declared experiments on validation. Hypothesis (untested): the model wants `ansible` as first token (89 of 105 overrides in B3 on the VM), likely primed by the prompt's `ansible.builtin.package` example. Options: prompt change; the authors' 5-beam template selection.
 6. Add a metric not dependent on matching documentation-example values.
@@ -247,7 +247,11 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
   - Claim: `claimed/<id>.json` is created with `--if-generation-match=0`, then the pending copy is removed.
   - `run_queue.sh` calls `QUEUE_FINISH_HOOK` before shutting down, which moves the ticket to `done/`. A cut-off run stays in `claimed/`; re-run with a **new** ticket.
   - Queues with `--final` are rejected; the test run stays manual.
-- Not built: the GitHub workflow. Not yet tried on the VM: phase 2.
+- Phase 2 tried on the VM (2026-12-11): ticket `20261211T142924Z-f487bb6` ran the smoke queue end to end and ended in `done/`; a duplicate submitted after boot stayed pending and was cancelled to `rejected/`.
+- Phase 3 (written, **not yet run**): `.github/workflows/run-on-vm.yml` (manual only, environment `vm-runs` with approval, no `--final`), logic in `vm/gha_watch.py`, setup in `GCP_SETUP_ACTIONS.md`.
+  - Least privilege: custom roles; VM control bound on the VM only; bucket access limited to `tickets/`, `progress/`, `logs/` by IAM conditions; no project-level role; no list permission.
+  - Sign-in by Workload Identity Federation restricted to the repository ID and the `vm-runs` environment.
+  - Cleanup never stops a claimed run that is still working. A cut-off run is resumed by re-running the workflow.
 - Done by the owner (reported): 12 h Google-side maximum run time; VM service account `doccgen-vm-sa` with only `roles/storage.objectAdmin` on the results bucket.
 
 ## 9. Conventions and gotchas
