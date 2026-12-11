@@ -2,12 +2,22 @@
 # Run every 5 minutes. Shuts the VM down when, for IDLE_MINUTES, the GPU has shown 0% utilization
 # and no run_queue.sh process has existed, or when the VM has been up for more than MAX_UPTIME_HOURS
 # (default 24; 0 = no limit) whatever it is doing. Backs outputs/ up first.
+#
+# install_idle_stop.sh copies this file to /opt/doccgen-guard/ with a guard.env beside it. That
+# copy reads only guard.env, so it works whatever is checked out, or if the repository is gone.
 set -uo pipefail
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_FILE="${VM_ENV:-$ROOT/vm/vm.env}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ -f "$HERE/guard.env" ]; then
+    ENV_FILE="$HERE/guard.env"
+    ROOT=""
+else
+    ROOT="$(cd "$HERE/.." && pwd)"
+    ENV_FILE="${VM_ENV:-$ROOT/vm/vm.env}"
+fi
 if [ -f "$ENV_FILE" ]; then
     set -a; source <(tr -d '\r' < "$ENV_FILE"); set +a
 fi
+ROOT="${ROOT:-${DOCCGEN_REPO:-}}"
 export PATH="$PATH:/snap/bin"
 IDLE_MINUTES="${IDLE_MINUTES:-30}"
 STATE="${IDLE_STATE:-$HOME/.doccgen_idle_state}"
@@ -23,7 +33,7 @@ fi
 busy() { echo "busy: $1"; rm -f "$STATE"; exit 0; }
 
 back_up_and_shut_down() {
-    if [ -n "${BUCKET:-}" ] && [ -d "$ROOT/outputs" ]; then
+    if [ -n "${BUCKET:-}" ] && [ -n "$ROOT" ] && [ -d "$ROOT/outputs" ]; then
         local bucket="${BUCKET#gs://}"
         # Bounded, so that a stuck upload cannot keep the VM running.
         timeout 600 gcloud storage rsync --recursive "$ROOT/outputs" "gs://${bucket%/}/$(hostname)" \

@@ -149,7 +149,7 @@ On the VM, with the repository at `~/doccgen/repo` and the model and documents c
 cd ~/doccgen/repo
 bash vm/setup_vm.sh              # Python 3.11 env, packages, GPU and 4-bit checks
 cp vm/vm.env.example vm/vm.env   # then set BUCKET and check the paths
-bash vm/install_idle_stop.sh     # shut down after 30 idle minutes (IDLE_MINUTES in vm.env)
+bash vm/install_idle_stop.sh     # idle guard in /opt/doccgen-guard: shut down after 30 idle minutes
 ```
 
 `setup_vm.sh` writes the package list to `vm/env_lock_<date>.txt`; `pip` is not installed in this environment.
@@ -173,15 +173,99 @@ Or from the laptop (needs the gcloud CLI, signed in, with the project set):
 
 Run `gcloud compute ssh VM_NAME` by hand once first, so that the SSH key and host prompts are out of the way. The user name that command logs in as must be the one whose home holds `~/doccgen`.
 
-What `run_queue.sh` does: checks the bucket is writable, runs the test suite (no job runs if it fails), then for each queue line starts, resumes or skips the job, backs it up to `gs://BUCKET/<hostname>/`, and finally shuts the VM down. Add `NO_SHUTDOWN=1` in front of the command to keep it running.
+What `run_queue.sh` does: checks the bucket is writable, runs the test suite (no job runs if it fails), then for each queue line starts, resumes or skips the job, backs it up to `gs://BUCKET/<hostname>/`, and finally shuts the VM down. It writes `outputs/logs/queue_<id>.log`, `queue_<id>.summary.txt` and `progress.json` (also uploaded to `gs://BUCKET/<hostname>/progress/<id>.json`). `<id>` is the start time, or `QUEUE_RUN_ID` (letters, digits, `_`, `-`; at most 64) if set. Add `NO_SHUTDOWN=1` in front of the command to keep it running.
 
 - **First run on a new VM:** use `NO_SHUTDOWN=1`. The test suite has never run on Linux or on an L4, and a failure would otherwise shut the VM down before you can read it.
 - **After a preemption:** start the VM and run the same command again. Do not `git pull` while a job is half done; the resume check would refuse it.
-- **Shutdown:** setup errors (missing `vm.env`, unwritable bucket, bad queue) and Ctrl-C leave the VM running; the idle timer stops it later. Failed tests or jobs still shut it down.
+- **Shutdown:** every ending shuts the VM down, **including setup errors** (missing or broken `vm.env`, unwritable bucket, bad queue, missing model or documents). `NO_SHUTDOWN=1` keeps it up. Ctrl-C and other signals also leave it running; the idle guard stops it later. A second queue refused because one is running changes nothing.
+- **Summary state:** `completed` (the queue ran to its end; check the failed list), `tests_failed`, `setup_error` or `interrupted`.
+- **Same output name, new code:** a finished job recorded at another Git commit is reported as `stale_complete` and counted as failed. It is not re-run or overwritten; use a new output name. This applies to the existing `vm_pilot150_*` queues once the VM is on a newer commit.
+- **Time limits:** `TESTS_TIMEOUT_MINUTES` (default 20; a timeout counts as failed tests) and `BACKUP_TIMEOUT_MINUTES` (default 10 per upload; the queue goes on). 0 = no limit.
+- **Second queue:** `vm/launch.sh` now fails if the `doccgen` tmux session already exists.
 - **Job limit:** `JOB_TIMEOUT_HOURS` in `vm.env` (default 6, 0 = off) stops a longer job, counts it as failed and continues the queue.
 - **Uptime limit:** `MAX_UPTIME_HOURS` in `vm.env` (default 24, 0 = off) makes the idle timer back up and shut the VM down, even while busy.
-- **Idle timer:** it also applies while you work on the VM without using the GPU. Pause it with `sudo systemctl stop doccgen-idle.timer`.
+- **Idle guard:** `install_idle_stop.sh` copies `idle_stop.sh` and the settings `BUCKET`, `IDLE_MINUTES`, `MAX_UPTIME_HOURS` into `/opt/doccgen-guard/`, owned by root. Checking out another branch cannot change it. **Run the installer again** after changing the script or those settings; it prints the version hash. It protects against checkouts and mistakes, not against someone with `sudo`. It also applies while you work on the VM without using the GPU; pause it with `sudo systemctl stop doccgen-idle.timer`.
 - **Final test run:** `--final` is now blocked on every machine unless `DOCCGEN_ALLOW_FINAL=1`. In a queue, add `--final` after the output name and start with `ALLOW_FINAL=1 bash vm/run_queue.sh <queue>`; setting it in `vm.env` has no effect.
 - **Report:** `python -B -m evaluation.pilot_report --prefix vm_pilot150_ --out outputs/vm_pilot --name vm_pilot`. Keep `--out` different from `outputs/pilot` so the laptop pilot report is not overwritten. It stops if the arms did not all run on one hostname and GPU.
 
 Tests for the pipeline itself (no GPU or cloud needed): `python -B -m unittest discover -s vm`.
+
+## 10. Two manual changes in Google Cloud (VM stopped)
+
+Do these yourself. In the commands, set these first (Cloud Shell, or Git Bash with the gcloud CLI):
+
+```bash
+PROJECT=your-project-id
+BUCKET=your-bucket-name
+ZONE=asia-east1-b
+VM=doccgen-vm
+gcloud config set project "$PROJECT"
+gcloud compute instances stop "$VM" --zone="$ZONE"
+gcloud compute instances describe "$VM" --zone="$ZONE" --format="value(status)"   # must say TERMINATED
+```
+
+### 10a. A maximum run time that Google enforces
+
+This stops the VM even if everything inside it has hung.
+
+**Can it be set on an existing VM? Yes, while the VM is stopped**, according to Google's "Limit the run time of a VM" page (read 2026-12-11). That page does not say specifically that the update path works for Spot VMs, so check the result below.
+
+Console: **Compute Engine > VM instances**, click `doccgen-vm`, **Stop** if running, **Edit**, find **Availability policies**, tick **Set a time limit for the VM**, enter 12 hours, set the termination action to **Stop** (never **Delete**), **Save**.
+
+Command:
+
+```bash
+gcloud compute instances set-scheduling "$VM" --zone="$ZONE" \
+    --max-run-duration=12h --instance-termination-action=STOP
+gcloud compute instances describe "$VM" --zone="$ZONE" --format="yaml(scheduling)"
+```
+
+The last command should show `maxRunDuration` (43200 seconds), `instanceTerminationAction: STOP` and `provisioningModel: SPOT`. If the VM has a local SSD, the command also needs `--discard-local-ssds-at-termination-timestamp=true`; local SSD data is lost at the stop.
+
+- The 12 hours start again at every start. A reboot does not reset them.
+- A queue still running at 12 hours is cut off. Run the same command again on the same commit to resume.
+
+**If Google refuses the update:** keep the boot disk and recreate the VM around it under the same name. Take a snapshot of the disk first. Then note the machine type, disk name and network settings (`describe`), run `gcloud compute instances set-disk-auto-delete "$VM" --zone="$ZONE" --disk=DISK_NAME --no-auto-delete`, delete the VM, and create it again with `--disk=name=DISK_NAME,boot=yes`, the same machine type, `--provisioning-model=SPOT`, `--instance-termination-action=STOP` and `--max-run-duration=12h`. Deleting is hard to undo: check that the snapshot and `--no-auto-delete` are in place before it.
+
+### 10b. A service account that can only use the results bucket
+
+See what the VM has now:
+
+```bash
+gcloud compute instances describe "$VM" --zone="$ZONE" --format="yaml(serviceAccounts)"
+OLD=the-email-shown-above
+gcloud projects get-iam-policy "$PROJECT" --flatten="bindings[].members" \
+    --filter="bindings.members:serviceAccount:$OLD" --format="table(bindings.role)"
+gcloud storage buckets get-iam-policy "gs://$BUCKET"
+```
+
+Console: the account and scopes are on the VM's details page under **API and identity management**; its project roles are under **IAM & Admin > IAM**; bucket roles are under **Cloud Storage > Buckets > (bucket) > Permissions**. An address ending in `-compute@developer.gserviceaccount.com` is the default account, which often has the broad **Editor** role.
+
+Create the new account and give it the bucket only:
+
+```bash
+SA="doccgen-vm-sa@$PROJECT.iam.gserviceaccount.com"
+gcloud iam service-accounts create doccgen-vm-sa --display-name="DocCGen VM"
+gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" \
+    --member="serviceAccount:$SA" --role=roles/storage.objectAdmin
+# Optional, only if you want the VM's logs in Cloud Logging:
+gcloud projects add-iam-policy-binding "$PROJECT" --member="serviceAccount:$SA" --role=roles/logging.logWriter
+gcloud compute instances set-service-account "$VM" --zone="$ZONE" --service-account="$SA" --scopes=cloud-platform
+```
+
+Console: **IAM & Admin > Service Accounts > Create service account**, name `doccgen-vm-sa`, skip the project roles. Then on the bucket: **Permissions > Grant access**, add that address with **Storage Object Admin**. Then on the stopped VM: **Edit**, choose it under **Service account**, **Save**. The `cloud-platform` scope is the normal choice for your own service account: its IAM roles are what limit it.
+
+Do not remove roles from the old default account here; other things in the project may use it.
+
+Check it before relying on it:
+
+```bash
+gcloud compute instances start "$VM" --zone="$ZONE"
+gcloud compute ssh "$VM" --zone="$ZONE"
+# on the VM (BUCKET as in vm/vm.env):
+gcloud auth list                                     # the active account is doccgen-vm-sa
+echo ok | gcloud storage cp - "gs://BUCKET/$(hostname)/write_check.txt"
+cd ~/doccgen/repo && gcloud storage rsync --recursive outputs/logs "gs://BUCKET/$(hostname)/logs"
+```
+
+If a storage command fails asking for `storage.buckets.get`, also grant `roles/storage.legacyBucketReader` on the bucket. This has not been tested here.

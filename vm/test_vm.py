@@ -44,6 +44,11 @@ def write(path, text):
     return path
 
 
+def git(root, *args):
+    command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", *args]
+    return subprocess.run(command, cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+
+
 class Sandbox(unittest.TestCase):
     """A throwaway repository with a copy of vm/ and fake commands."""
 
@@ -58,14 +63,18 @@ class Sandbox(unittest.TestCase):
             write(self.root / "configs" / f"{name}.json", json.dumps(CONFIG | {"part": part}))
         write(self.root / "model" / "DOWNLOAD_INFO.json", "{}")
         (self.root / "docs").mkdir()
+        git(self.root, "init", "-q")
+        git(self.root, "commit", "-q", "--allow-empty", "-m", "sandbox")
+        self.head = git(self.root, "rev-parse", "HEAD")
 
-    def output(self, name, config=None, done=("t1", "t2"), summary=True, tail=""):
+    def output(self, name, config=None, done=("t1", "t2"), summary=True, tail="", commit=None):
         from evaluation.run_experiment import load_config
         folder = self.root / "outputs" / "experiments" / name
         folder.mkdir(parents=True, exist_ok=True)
         loaded = config or load_config(self.root / "configs" / "a.json")
         loaded.pop("_paths", None)
-        write(folder / "meta.json", json.dumps({"config": loaded, "task_ids": ["t1", "t2"]}))
+        write(folder / "meta.json", json.dumps({"config": loaded, "task_ids": ["t1", "t2"],
+                                                "environment": {"git": {"commit": commit or self.head}}}))
         write(folder / "results.jsonl", "".join(json.dumps({"id": i}) + "\n" for i in done) + tail)
         if summary:
             write(folder / "summary.json", json.dumps({"tasks": 2, "status": {}}))
@@ -124,6 +133,20 @@ class Decide(Sandbox):
         write(self.root / "configs" / "b.json", json.dumps(CONFIG | {"n": 3}))
         self.assertIn("different config", self.decide("other", "configs/b.json"))
 
+    def test_complete_results_of_another_commit_are_stale_not_skipped(self):
+        folder = self.output("old", commit="0" * 40)
+        before = (folder / "meta.json").read_bytes()
+        answer = self.decide("old")
+        self.assertTrue(answer.startswith("stale_complete:"), answer)
+        self.assertIn("0" * 40, answer)
+        self.assertIn(self.head, answer)
+        self.assertIn("new output name", answer)
+        self.assertEqual((folder / "meta.json").read_bytes(), before)
+        write(folder / "meta.json", json.dumps(json.loads(before) | {"environment": {}}))  # commit unknown
+        self.assertTrue(self.decide("old").startswith("stale_complete:"))
+        self.output("half_old", done=("t1",), summary=False, commit="0" * 40)
+        self.assertEqual(self.decide("half_old"), "resume")  # run_experiment itself refuses this resume
+
     def test_final_and_test_split_are_refused(self):
         for config, final in (("configs/a.json", True), ("configs/locked.json", False), ("configs/locked.json", True)):
             self.assertTrue(self.decide("x", config, final).startswith("refuse:"))
@@ -133,7 +156,8 @@ class Decide(Sandbox):
 
 FAKE_PYTHON = """#!/usr/bin/env bash
 case "$*" in
-  *"-m unittest"*) echo "tests" >> "$CALLS"; exit "${FAKE_TEST_RC:-0}" ;;
+  *"-m unittest"*) echo "tests" >> "$CALLS"; [ -n "${FAKE_TEST_HANG:-}" ] && exec sleep 60
+      exit "${FAKE_TEST_RC:-0}" ;;
   *"-m evaluation.run_experiment"*)
       echo "run $* ALLOW=${DOCCGEN_ALLOW_FINAL:-unset}" >> "$CALLS"
       case "$*" in *"experiments/${FAKE_HANG:-none}"*) exec sleep 60 ;; esac
@@ -142,7 +166,7 @@ esac
 PYTHONPATH="$REAL_REPO" exec "$REAL_PYTHON" "$@"
 """
 
-FAKE_RUN = """import json, os, sys
+FAKE_RUN = """import json, os, subprocess, sys
 from pathlib import Path
 sys.path.insert(0, os.environ["REAL_REPO"])
 from evaluation.run_experiment import load_config
@@ -153,7 +177,9 @@ if config["arm"] == "oracle":
     sys.exit(1)
 out = Path(args[args.index("--output") + 1])
 out.mkdir(parents=True, exist_ok=True)
-(out / "meta.json").write_text(json.dumps({"config": config, "task_ids": ["t1", "t2"]}), encoding="utf-8")
+commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+(out / "meta.json").write_text(json.dumps({"config": config, "task_ids": ["t1", "t2"],
+                                           "environment": {"git": {"commit": commit}}}), encoding="utf-8")
 (out / "results.jsonl").write_text('{"id": "t1"}\\n{"id": "t2"}\\n', encoding="utf-8")
 (out / "summary.json").write_text(json.dumps({"tasks": 2, "status": {}}), encoding="utf-8")
 """
@@ -163,7 +189,10 @@ out.mkdir(parents=True, exist_ok=True)
 class Shell(Sandbox):
     def setUp(self):
         super().setUp()
-        for name, body in (("gcloud", 'echo "gcloud $*" >> "$CALLS"; cat > /dev/null'),
+        gcloud = ('echo "gcloud $*" >> "$CALLS"; cat > /dev/null\n'
+                  'if [ -n "${FAKE_GCLOUD_HANG:-}" ]; then case "$*" in *"$FAKE_GCLOUD_HANG"*) sleep 60 ;; esac; fi\n'
+                  'if [ -n "${FAKE_GCLOUD_FAIL:-}" ]; then case "$*" in *"$FAKE_GCLOUD_FAIL"*) exit 1 ;; esac; fi')
+        for name, body in (("gcloud", gcloud),
                            ("sudo", 'echo "sudo $*" >> "$CALLS"'),
                            ("nvidia-smi", 'echo "${FAKE_GPU:-0}"'),
                            ("pgrep", 'exit "${FAKE_PGREP_RC:-1}"'),
@@ -172,16 +201,18 @@ class Shell(Sandbox):
             text = FAKE_PYTHON if body is None else f"#!/usr/bin/env bash\n{body}\n"
             write(self.bin / name, text).chmod(0o755)
         write(self.root / "fake_run.py", FAKE_RUN)
+        write(self.root / "just_booted", "600.00 1.00\n")  # not this computer's real uptime
         write(self.root / "vm" / "vm.env",
               'BUCKET="gs://bkt/"\r\nDOCCGEN_MODEL_PATH="{0}/model"\r\nDOCCGEN_DOCS_ROOT="{0}/docs"\r\n'
               'HF_HOME="{0}/hf"\r\nALLOW_FINAL=1\r\n'.format(self.root.as_posix()))
 
     def bash(self, script, *args, **extra):
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("DOCCGEN_", "ALLOW_", "NO_SHUT"))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("DOCCGEN_", "ALLOW_", "NO_SHUT", "QUEUE_", "GIT_"))}
         env |= {"CALLS": self.calls.as_posix(), "REAL_PYTHON": Path(sys.executable).as_posix(),
                 "REAL_REPO": str(REPO), "FAKE_RUN": (self.root / "fake_run.py").as_posix(),
                 "VM_PYTHON": (self.bin / "fakepython").as_posix(), "IDLE_SAMPLE_SECONDS": "0",
-                "IDLE_STATE": (self.root / "idle").as_posix()} | extra
+                "IDLE_STATE": (self.root / "idle").as_posix(),
+                "UPTIME_FILE": (self.root / "just_booted").as_posix()} | extra
         self.calls.write_bytes(b"")
         launcher = 'd="$1"; command -v cygpath >/dev/null && d="$(cygpath -u "$d")"; export PATH="$d:$PATH"; shift; exec bash "$@"'
         done = subprocess.run([BASH, "-c", launcher, "_", self.bin.as_posix(), (self.root / script).as_posix(), *args],
@@ -240,14 +271,63 @@ class Shell(Sandbox):
         self.assertIn("--final ALLOW=1", runs[0])
         self.assertIn("ALLOW=unset", runs[1])  # the permission does not carry over to other jobs
 
-    def test_a_bad_queue_stops_before_anything_and_keeps_the_vm_up(self):
-        done, calls = self.queue("configs/none.json x\n")
-        self.assertEqual((done.returncode, calls), (2, []))
+    def logs(self):
+        return self.root / "outputs" / "logs"
+
+    def summary(self, run_id="*"):
+        found = sorted(self.logs().glob(f"queue_{run_id}.summary.txt"))
+        self.assertEqual(len(found), 1, found)
+        return found[0].read_text(encoding="utf-8")
+
+    def assert_setup_error(self, done, calls, reason, backed_up=True):
+        self.assertEqual(done.returncode, 2, done.stdout)
+        text = self.summary()
+        self.assertIn("state: setup_error", text)
+        self.assertRegex(text, reason)
+        log = next(self.logs().glob("queue_*Z.log")).read_text(encoding="utf-8")
+        self.assertRegex(log, reason)
+        self.assertEqual(any("rsync --recursive outputs gs://bkt/" in c for c in calls), backed_up, calls)
+        self.assertEqual(calls[-1], "sudo shutdown -h now")
+        self.assertFalse(any(c.startswith(("run ", "tests")) for c in calls))
+
+    def reset_logs(self):
+        shutil.rmtree(self.logs(), ignore_errors=True)
+
+    def test_every_early_error_writes_a_summary_backs_up_and_shuts_down(self):
+        self.assert_setup_error(*self.queue("configs/none.json x\n"), "no such config")
+        self.reset_logs()
+        self.assert_setup_error(*self.bash("vm/run_queue.sh", "missing.txt"), "no such queue file: missing.txt")
+        for broken, reason in (("model/DOWNLOAD_INFO.json", "no DOWNLOAD_INFO.json"), ("docs", "no docs directory")):
+            self.reset_logs()
+            path = self.root / broken
+            path.rename(path.with_name("away"))
+            self.assert_setup_error(*self.queue("configs/a.json one\n"), reason)
+            path.with_name("away").rename(path)
+        self.reset_logs()
+        self.assert_setup_error(*self.queue("configs/a.json one\n", FAKE_GCLOUD_FAIL="write_check"), "cannot write to gs://bkt")
+
+    def test_an_unusable_vm_env_still_gets_a_summary_and_a_shutdown(self):
+        env = self.root / "vm" / "vm.env"
+        for text, reason in ((None, "missing .*vm.env"), ('BUCKET="gs://bkt\n', "cannot read .*vm.env"),
+                             ("X=$NOT_SET_ANYWHERE\n", "error while reading")):
+            self.reset_logs()
+            if text is None:
+                env.rename(env.with_name("away"))
+            else:
+                write(env, text)
+            self.assert_setup_error(*self.queue("configs/a.json one\n"), reason, backed_up=False)
+
+    def test_no_shutdown_is_honoured_after_an_early_error(self):
+        done, calls = self.queue("configs/none.json x\n", NO_SHUTDOWN="1")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn("state: setup_error", self.summary())
+        self.assertFalse(any(c.startswith("sudo") for c in calls))
 
     def test_a_second_queue_is_refused_while_one_holds_the_lock(self):
         done, calls = self.queue("configs/a.json one\n", FAKE_FLOCK_RC="1")
-        self.assertEqual((done.returncode, calls), (2, []))
+        self.assertEqual((done.returncode, calls), (2, []))  # above all: the first queue's VM is not shut down
         self.assertIn("already running", done.stderr)
+        self.assertTrue(list((self.root / "outputs" / "logs").glob("queue_refused_*.log")))
 
     def test_idle_stop_matches_the_queue_shell_only(self):
         script = (VM / "idle_stop.sh").read_text(encoding="utf-8")
@@ -276,8 +356,160 @@ class Shell(Sandbox):
 
     def test_the_time_limit_must_be_a_number(self):
         self.setting("JOB_TIMEOUT_HOURS=6h")
+        self.assert_setup_error(*self.queue("configs/a.json one\n"), "JOB_TIMEOUT_HOURS must be a number")
+
+    def test_a_test_suite_over_the_time_limit_counts_as_failed(self):
+        self.setting("TESTS_TIMEOUT_MINUTES=0.05")  # 3 seconds
+        started = time.monotonic()
+        done, calls = self.queue("configs/a.json one\n", FAKE_TEST_HANG="1")
+        self.assertLess(time.monotonic() - started, 45, done.stdout)
+        self.assertEqual(done.returncode, 1)
+        text = self.summary()
+        self.assertIn("state: tests_failed", text)
+        self.assertIn("timed out after 0.05 min", text)
+        self.assertFalse(any(c.startswith("run ") for c in calls))
+        self.assertEqual(calls[-1], "sudo shutdown -h now")
+
+    def test_zero_means_no_limit(self):
+        self.setting("TESTS_TIMEOUT_MINUTES=0")
+        self.setting("BACKUP_TIMEOUT_MINUTES=0")
+        done, _ = self.queue("configs/a.json one\n", NO_SHUTDOWN="1")
+        self.assertEqual(done.returncode, 0, done.stdout)
+
+    def test_new_time_limits_must_be_numbers(self):
+        self.setting("BACKUP_TIMEOUT_MINUTES=ten")
         done, calls = self.queue("configs/a.json one\n")
-        self.assertEqual((done.returncode, calls), (2, []))
+        self.assert_setup_error(done, calls, "BACKUP_TIMEOUT_MINUTES must be a number")
+
+    def test_a_hung_backup_is_logged_and_the_queue_goes_on(self):
+        self.setting("BACKUP_TIMEOUT_MINUTES=0.03")  # about 2 seconds
+        started = time.monotonic()
+        done, calls = self.queue("configs/a.json one\nconfigs/b.json two\n", FAKE_GCLOUD_HANG="experiments/one")
+        self.assertLess(time.monotonic() - started, 45, done.stdout)
+        self.assertIn("backup of outputs/experiments/one timed out after 0.03 min", done.stdout)
+        self.assertIn("done (2): one two", done.stdout)
+        self.assertEqual(calls[-1], "sudo shutdown -h now")
+
+    def test_run_id_names_the_files_and_the_summary_records_the_run(self):
+        done, _ = self.queue("configs/a.json one\n", NO_SHUTDOWN="1", QUEUE_RUN_ID="job-7_a")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertTrue((self.logs() / "queue_job-7_a.log").is_file())
+        text = self.summary("job-7_a")
+        for line in ("state: completed", "run_id: job-7_a", f"git: {self.head}", "tests: passed"):
+            self.assertIn(line, text)
+        self.assertRegex(text, r"queue: .*/q\.txt")
+        self.assertRegex(text, r"started: \d{4}-\d\d-\d\dT[\d:]{8}Z")
+        self.assertRegex(text, r"ended: \d{4}-\d\d-\d\dT[\d:]{8}Z")
+        self.queue("configs/a.json one\n", NO_SHUTDOWN="1", QUEUE_RUN_ID="job-7_a")
+        self.assertEqual(len(list(self.logs().glob("queue_job-7_a.summary.txt.previous-*"))), 1)
+
+    def test_a_bad_run_id_is_a_setup_error(self):
+        for bad in ("../x", "a b", "x" * 65):
+            self.reset_logs()
+            done, calls = self.queue("configs/a.json one\n", QUEUE_RUN_ID=bad)
+            self.assert_setup_error(done, calls, "QUEUE_RUN_ID must be")
+
+    def progress(self, run_id):
+        return json.loads((self.logs() / "progress.json").read_text(encoding="utf-8"))
+
+    def test_progress_is_written_and_uploaded_and_upload_failures_are_harmless(self):
+        write(self.root / "configs" / "b.json", json.dumps(CONFIG | {"arm": "oracle"}))
+        done, calls = self.queue("configs/b.json bad\nconfigs/a.json good\n", NO_SHUTDOWN="1", QUEUE_RUN_ID="p1",
+                                 FAKE_GCLOUD_FAIL="/progress/")
+        self.assertIn("done (1): good", done.stdout)
+        self.assertIn("progress upload failed", done.stdout)
+        uploads = [c for c in calls if "/progress/p1.json" in c]
+        self.assertEqual(len(uploads), 4, calls)  # after the tests, after each of two jobs, at the end
+        self.assertLess(calls.index("tests"), calls.index(uploads[0]))
+        final = self.progress("p1")
+        self.assertEqual({k: final[k] for k in ("run_id", "total_jobs", "done", "skipped", "failed", "current_job", "state")},
+                         {"run_id": "p1", "total_jobs": 2, "done": ["good"], "skipped": [], "failed": ["bad"],
+                          "current_job": None, "state": "completed"})
+        self.assertRegex(final["updated_at"], r"Z$")
+
+    def test_progress_names_the_job_that_is_next(self):
+        self.setting("JOB_TIMEOUT_HOURS=0.001")
+        keep = 'case "$*" in *progress*) cat outputs/logs/progress.json >> "$CALLS.progress" ;; esac\n'
+        gcloud = self.bin / "gcloud"
+        write(gcloud, gcloud.read_text(encoding="utf-8").replace("cat > /dev/null\n", "cat > /dev/null\n" + keep))
+        self.queue("configs/a.json one\nconfigs/b.json two\n", NO_SHUTDOWN="1")
+        seen = [json.loads(line) for line in Path(f"{self.calls}.progress").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(p["current_job"], p["state"]) for p in seen],
+                         [("one", "running"), ("two", "running"), (None, "running"), (None, "completed")])
+
+    def test_a_stale_complete_job_fails_and_is_left_alone(self):
+        folder = self.output("old", commit="0" * 40)
+        before = {p.name: p.read_bytes() for p in folder.iterdir()}
+        done, calls = self.queue("configs/a.json old\n", NO_SHUTDOWN="1")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("stale_complete:", done.stdout)
+        self.assertIn("failed or refused (1): old[stale_complete]", done.stdout)
+        self.assertIn("state: completed", done.stdout)
+        self.assertFalse(any(c.startswith("run ") for c in calls))
+        self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, before)
+
+    def test_launch_fails_when_a_session_already_exists(self):
+        for has, code in (("0", 1), ("1", 0)):
+            write(self.bin / "tmux", f'#!/usr/bin/env bash\necho "tmux $*" >> "$CALLS"\n[ "$1" = has-session ] && exit {has}\nexit 0\n').chmod(0o755)
+            write(self.root / "q.txt", "configs/a.json one\n")
+            done, calls = self.bash("vm/launch.sh", "q.txt")
+            self.assertEqual(done.returncode, code, done.stderr)
+            self.assertEqual(any("new-session" in c for c in calls), code == 0)
+        self.assertNotIn("NOT started", done.stderr)
+
+    def install(self, **extra):
+        # A stand-in for sudo that does the file operations as the current user.
+        write(self.bin / "sudo", '#!/usr/bin/env bash\necho "sudo $*" >> "$CALLS"\n'
+              'case "$1" in\n  install) shift; args=(); while [ $# -gt 0 ]; do case "$1" in -o|-g) shift 2 ;; '
+              '*) args+=("$1"); shift ;; esac; done; exec install "${args[@]}" ;;\n  tee) shift; exec tee "$@" ;;\nesac\n').chmod(0o755)
+        (self.root / "units").mkdir(exist_ok=True)
+        return self.bash("vm/install_idle_stop.sh", GUARD_DIR=(self.root / "guard").as_posix(),
+                         UNIT_DIR=(self.root / "units").as_posix(), **extra)
+
+    def test_the_idle_guard_is_installed_outside_the_checkout(self):
+        self.setting("IDLE_MINUTES=7")
+        done, calls = self.install()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        guard = self.root / "guard"
+        self.assertEqual(sorted(p.name for p in guard.iterdir()), ["VERSION", "guard.env", "idle_stop.sh"])
+        self.assertEqual((guard / "idle_stop.sh").read_bytes(), (VM / "idle_stop.sh").read_bytes().replace(b"\r\n", b"\n"))
+        settings = (guard / "guard.env").read_text(encoding="utf-8")
+        for line in ("DOCCGEN_REPO=", "BUCKET=gs://bkt/", "IDLE_MINUTES=7"):
+            self.assertIn(line, settings)
+        self.assertNotIn("DOCCGEN_MODEL_PATH", settings)
+        for name in ("idle_stop.sh", "guard.env", "VERSION"):
+            self.assertTrue(any(f"-o root -g root" in c and c.endswith(f"/guard/{name}") for c in calls), calls)
+        unit = (self.root / "units" / "doccgen-idle.service").read_text(encoding="utf-8")
+        self.assertIn("/guard/idle_stop.sh", unit)
+        self.assertNotIn("vm/idle_stop.sh", unit)
+        version = re.search(r"installed idle guard version ([0-9a-f]{12})", done.stdout).group(1)
+        self.assertIn(version, (guard / "VERSION").read_text(encoding="utf-8"))
+        self.assertIn("sudo systemctl enable --now doccgen-idle.timer", calls)
+
+    def test_the_installed_guard_works_without_the_repository(self):
+        self.setting("MAX_UPTIME_HOURS=2")
+        self.assertEqual(self.install()[0].returncode, 0)
+        write(self.root / "outputs" / "x", "result")
+        write(self.root / "uptime", f"{3 * 3600} 1\n")
+        uptime = (self.root / "uptime").as_posix()
+        shutil.rmtree(self.root / "vm")  # a checkout of a branch without vm/
+        write(self.bin / "sudo", '#!/usr/bin/env bash\necho "sudo $*" >> "$CALLS"\n')
+        done, calls = self.bash("guard/idle_stop.sh", UPTIME_FILE=uptime)
+        self.assertIn("up for more than 2 h", done.stdout, done.stderr)
+        self.assertIn("/outputs gs://bkt/", calls[0])
+        self.assertEqual(calls[-1], "sudo -n shutdown -h now")
+        shutil.rmtree(self.root / "outputs")  # the repository is gone altogether
+        done, calls = self.bash("guard/idle_stop.sh", UPTIME_FILE=uptime)
+        self.assertEqual(calls, ["sudo -n shutdown -h now"], done.stderr)
+        done, _ = self.bash("guard/idle_stop.sh", FAKE_PGREP_RC="0")
+        self.assertIn("busy", done.stdout, done.stderr)
+
+    def test_the_installer_needs_a_bucket(self):
+        write(self.root / "vm" / "vm.env", "IDLE_MINUTES=5\n")
+        done, calls = self.install()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("BUCKET is not set", done.stderr)
+        self.assertEqual(calls, [])
 
     def up(self, hours, **extra):
         write(self.root / "uptime", f"{hours * 3600:.2f} 1.00\n")

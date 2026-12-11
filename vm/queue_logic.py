@@ -1,12 +1,13 @@
 """Decisions for run_queue.sh: read a queue file and say what to do with each job. Loads no model.
 
     python vm/queue_logic.py list <queue>                  # "config<TAB>name<TAB>--final or -"
-    python vm/queue_logic.py decide <config> <name> <flag> # fresh | resume | skip | refuse: .. | error: ..
+    python vm/queue_logic.py decide <config> <name> <flag> # fresh | resume | skip | stale_complete: .. | refuse: .. | error: ..
     python vm/queue_logic.py exceptions <name>             # tasks recorded as exceptions
 """
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -59,6 +60,15 @@ def result_ids(path):
     return ids
 
 
+def head_commit(root):
+    """The checkout's current commit, or None if it cannot be read."""
+    try:
+        done = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return (done.stdout.strip() or None) if done.returncode == 0 else None
+
+
 def decide(config_path, name, final, allow_final, root=ROOT):
     from evaluation.run_experiment import MACHINE_KEYS, load_config
 
@@ -93,7 +103,14 @@ def decide(config_path, name, final, allow_final, root=ROOT):
     summary = read_json(output / "summary.json")
     wanted = set(meta["task_ids"])
     if summary and summary.get("tasks") == len(wanted) and wanted <= result_ids(results):
-        return "skip"
+        # Complete results are only "already done" for the code that is checked out now.
+        recorded = ((meta.get("environment") or {}).get("git") or {}).get("commit")
+        current = head_commit(root)
+        if recorded and recorded == current:
+            return "skip"
+        return (f"stale_complete: outputs/experiments/{name} was completed at commit {recorded or 'unknown'}, "
+                f"the checkout is at {current or 'unknown'}. It was not re-run or overwritten; "
+                "pick a new output name in the queue file.")
     return "resume"
 
 

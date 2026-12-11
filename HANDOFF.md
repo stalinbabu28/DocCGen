@@ -52,7 +52,7 @@ Machine paths (override the configs; or use the untracked `configs/local.json`):
 $env:HF_HOME="C:\AI_Models\hf_cache"; $env:HF_HUB_OFFLINE="1"; $env:PYTHONPATH="."; $env:PYTHONIOENCODING="utf-8"
 $py="C:\AI_Envs\doccgen\Scripts\python.exe"
 
-# tests (126 pass; GPU tests skip without CUDA + weights). VM pipeline tests: discover -s vm (23)
+# tests (126 pass; GPU tests skip without CUDA + weights). VM pipeline tests: discover -s vm (39)
 & $py -B -m unittest discover -s tests -p "test_phase*.py"
 
 # one experimental arm (output directory must be new)
@@ -148,7 +148,7 @@ for token in ranked(logits):              # descending score, ties to lower id
 | `VM_PILOT_COMPARISON.md` | The pilot repeated on the L4: the current baseline. **Read second** |
 | `PRE_REG_IR_ARM.md` | Analysis of the IR arm, declared before its results; amendment 1 added before any VM run |
 | `evaluation/ir_report.py` | That analysis: primary tests, selection check, descriptive secondary metrics |
-| `vm/` | `setup_vm.sh`, `run_queue.sh`, queue files, idle stop, laptop PowerShell helpers |
+| `vm/` | `setup_vm.sh`, `run_queue.sh`, queue files, installed idle guard, laptop PowerShell helpers |
 | `SETUP_LINUX.md` | VM setup and run rules |
 | `scripts/hash_weights.py` | SHA-256 of the model weights, copied into `meta.json` |
 | `PHASE5_MODELS.md`, `PHASE2_DATA.md`, `PHASE3_SCHEMA.md`, `PHASE4_DECODER.md` | Phase records |
@@ -160,8 +160,8 @@ for token in ranked(logits):              # descending score, ties to lower id
 - **Phase 5:** real-model integration, CUDA graphs, decoder speed-ups, 150-task validation pilot on the laptop.
 - **Two machines:** path overrides, safe `--resume`, portable `--rescore`, docs and machine fields in `meta.json`, one-command VM pipeline.
 - **Pilot repeated on the VM** (`outputs/experiments/vm_pilot150_*`, commit `e0a7bd9`): primary conclusions hold. See `VM_PILOT_COMPARISON.md`.
-- **IR arm implemented, not yet run on the 150 tasks.** On the 8-task laptop smoke it chose the same module as B2 on 8 of 8; 4 outputs hit the 256-token limit in runaway repetition (only 1 repeats an exact key; the others ever-longer key names or list items).
-- Tests: 126 in `tests/`, 23 in `vm/` (laptop).
+- **IR arm run on the VM** (`vm_pilot150_ir_k*`, commit `70d0e15`): DocCGen beat Base + IR on `schema_valid` and argument F1 at k = 1, 3, 10; the same module was selected on all 150 tasks. See `VM_IR_ARM_REPORT.md` (and its caveats).
+- Tests: 126 in `tests/`, 39 in `vm/` (laptop).
 
 ### Data facts
 16,493 eligible samples; 9,387 documented modules. OOD split holds out whole modules (13,950 train / 825 valid / 1,718 test). 16,485 of 16,493 queries come from documentation examples, and this is **not the paper's dataset**.
@@ -206,11 +206,11 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
 
 ## 7. Most recent work
 
-**Last task:** the IR arm (§5.2 ablation), its configs, `vm/ir_queue.txt`, the pre-registration with amendment 1, its analysis script and the weight-hash script.
+**Last task:** Plan B phase 1, hardening of `vm/` (section 8, Plan B). Not yet run on Linux or the VM.
 
-**Uncommitted** (branch `phase1-portability`, HEAD `e0a7bd9`):
-- Modified: `pipeline/generate.py`, `pipeline/constrained_decoder.py` (`selection_only`), `evaluation/run_experiment.py`, `evaluation/pilot_preflight.py` (`--arms`), `vm/.gitignore`, `vm/test_vm.py`.
-- New: `PRE_REG_IR_ARM.md`, `VM_PILOT_COMPARISON.md`, `configs/*_ir_k*_pilot150.json` (3), `scripts/hash_weights.py`, `tests/test_phase5_ir.py`, `vm/ir_queue.txt`, `evaluation/ir_report.py`, `tests/test_phase5_ir_report.py`, `HANDOFF.md`.
+**Uncommitted** (branch `phase1-portability`, HEAD `70d0e15`):
+- Modified: `vm/` (`run_queue.sh`, `queue_logic.py`, `launch.sh`, `idle_stop.sh`, `install_idle_stop.sh`, `vm.env.example`, `test_vm.py`), `SETUP_LINUX.md`, `HANDOFF.md`.
+- New: `VM_IR_ARM_REPORT.md`.
 
 **Decisions and why:**
 - 150 rather than 300 tasks: speed under throttling was uncertain.
@@ -225,9 +225,9 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
 - `powercfg /getactivescheme` shows "Balanced" even in Windows "Best performance" (that is an overlay, read from the registry).
 
 ## 8. Next steps (each needs the owner's go-ahead)
-1. Commit and push (the pre-registration should be committed **before** any IR run).
-2. On the VM: `git pull`, `~/envs/doccgen/bin/python -B -m scripts.hash_weights --model ~/doccgen/models/Qwen2.5-Coder-3B-Instruct`, then `bash vm/run_queue.sh vm/ir_queue.txt`. Run the hash on the laptop too and compare.
-3. Analyse B_k against IR_k exactly as in `PRE_REG_IR_ARM.md` with `python -B -m evaluation.ir_report` (writes `outputs/vm_ir/`; tested on synthetic and smoke data only).
+1. Commit and push the `vm/` hardening.
+2. On the VM: `git pull`, then `bash vm/install_idle_stop.sh`. Make the two changes in `SETUP_LINUX.md` section 10.
+3. Plan B phase 2 (boot service and job ticket), then the workflow. Each needs approval.
 4. **Documentation-context, no-constraints arm** to separate retrieval context from constrained decoding.
 5. **Investigate module selection** as separate, pre-declared experiments on validation. Hypothesis (untested): the model wants `ansible` as first token (89 of 105 overrides in B3 on the VM), likely primed by the prompt's `ansible.builtin.package` example. Options: prompt change; the authors' 5-beam template selection.
 6. Add a metric not dependent on matching documentation-example values.
@@ -235,6 +235,16 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
 8. ColBERT: install, retrain on v1 train, measure Hits@k.
 9. Freeze the protocol, then one final test-split run on the VM (`--final`, `DOCCGEN_ALLOW_FINAL=1`).
 10. Later: wire the new decoder into the main pipeline.
+
+### Plan B: GitHub Actions through a job ticket (decided; only phase 1 is built)
+- **Job ticket:** the workflow leaves a small request (queue, commit) in the bucket and starts the VM; something on the VM picks it up. **No SSH** from GitHub.
+- A GitHub **environment that needs approval** guards the cloud login.
+- **Progress display** comes from `progress.json` in the bucket.
+- The **final test run stays manual**; the workflow has no such option.
+- The **idle guard lives in `/opt/doccgen-guard/`**, outside the checkout.
+- Phase 1 (done, `vm/` only): shutdown and summary on every error, test and backup time limits, `QUEUE_RUN_ID`, progress file, `stale_complete`, `launch.sh` failing on an existing session, installed idle guard.
+- Not built: workflow, boot service, ticket format.
+- Owner to do by hand (`SETUP_LINUX.md` section 10): Google-side maximum run time; a dedicated VM service account limited to the bucket.
 
 ## 9. Conventions and gotchas
 - Style: plain Python, dataclasses, `unittest` (no pytest), short docstrings that cite paper sections. Local choices the paper does not specify are labelled "engineering decision".
