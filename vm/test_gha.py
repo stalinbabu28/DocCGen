@@ -139,7 +139,9 @@ class Base(unittest.TestCase):
             self.assertNotIn(value, text)
 
 
-class Validate(Base):
+class Repo(Base):
+    """A repository with a few queues, checked out as the runner would have it."""
+
     def setUp(self):
         super().setUp()
         self.repo = self.root / "repo"
@@ -152,6 +154,8 @@ class Validate(Base):
         git(self.repo, "commit", "-q", "-m", "q")
         self.settings.env["GITHUB_SHA"] = git(self.repo, "rev-parse", "HEAD")
 
+
+class Validate(Repo):
     def validate(self, queue):
         self.settings.env["QUEUE"] = queue
         gha_watch.validate(self.settings, root=self.repo, say=self.said.append)
@@ -167,6 +171,104 @@ class Validate(Base):
                                ("vm/q.txt; echo", "must look like"), ("configs/a.json", "must look like")):
             with self.assertRaisesRegex(Problem, message):
                 self.validate(queue)
+
+
+class Collect(Repo):
+    def setUp(self):
+        super().setUp()
+        write(self.repo / "vm" / "two.txt", "configs/a.json first\nconfigs/a.json second\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "two")
+        self.settings.env |= {"GITHUB_SHA": git(self.repo, "rev-parse", "HEAD"), "QUEUE": "vm/two.txt",
+                              "ARTIFACT_DIR": str(self.root / "artifact")}
+        self.target = self.root / "artifact" / "gha-7-1"
+
+    def collect(self, **kwargs):
+        return gha_watch.collect(self.settings, self.cloud, root=self.repo, clock=self.time.clock, say=self.said.append)
+
+    def test_collects_the_four_files_of_each_output_and_the_run_files(self):
+        for name in ("first", "second"):
+            for file in gha_watch.OUTPUT_FILES:
+                self.cloud.put(f"experiments/{name}/{file}", f"{name} {file}\n")
+        for name in ("logs/queue_gha-7-1.summary.txt", "logs/queue_gha-7-1.log", "logs/ticket_gha-7-1.log",
+                     "progress/gha-7-1.json"):
+            self.cloud.put(name, "x\n")
+        self.cloud.put("experiments/other/meta.json", "not in the queue")
+        self.assertTrue(self.collect())
+        found = sorted(p.relative_to(self.target).as_posix() for p in self.target.rglob("*") if p.is_file())
+        self.assertEqual(len(found), 8 + 4 + 1)
+        self.assertIn("experiments/second/scores.jsonl", found)
+        self.assertNotIn("experiments/other/meta.json", found)
+        self.assertEqual((self.target / "experiments" / "first" / "results.jsonl").read_text(encoding="utf-8"),
+                         "first results.jsonl\n")
+        self.assertEqual(self.said[0], "collected 12 file(s); 0 not available")
+        self.assertEqual((self.target / "COLLECTED.txt").read_text(encoding="utf-8").count("missing"), 0)
+
+    def test_missing_files_are_noted_and_nothing_fails(self):
+        self.cloud.put("experiments/first/meta.json", "{}")
+        self.cloud.put("logs/queue_gha-7-1.summary.txt", "state: setup_error\n")
+        self.assertTrue(self.collect())
+        notes = (self.target / "COLLECTED.txt").read_text(encoding="utf-8")
+        for missing in ("experiments/first/results.jsonl", "experiments/second/meta.json", "logs/queue_gha-7-1.log"):
+            self.assertIn(f"missing: {missing}", notes)
+        self.assertNotIn("missing: experiments/first/meta.json", notes)
+        self.assertEqual(sorted(p.name for p in self.target.rglob("*") if p.is_file()),
+                         ["COLLECTED.txt", "meta.json", "queue_gha-7-1.summary.txt"])
+        self.assertIn("collected 2 file(s); 10 not available", self.said[0])
+
+    def test_nothing_in_the_bucket_leaves_nothing_to_upload(self):
+        self.assertTrue(self.collect())
+        self.assertTrue((self.target / "COLLECTED.txt").exists())
+        self.assertEqual(self.said[0], "collected 0 file(s); 12 not available")
+
+    def test_a_storage_error_is_noted_and_the_rest_is_still_collected(self):
+        self.cloud.put("experiments/second/meta.json", "{}")
+        real = self.cloud.read
+
+        def read(name):
+            if name == "experiments/first/meta.json":
+                raise Problem("Cloud Storage answered 403 to GET")
+            return real(name)
+        self.cloud.read = read
+        self.collect()
+        self.assertTrue((self.target / "experiments" / "second" / "meta.json").exists())
+        self.assertIn("could not read: experiments/first/meta.json (Cloud Storage answered 403", (self.target / "COLLECTED.txt").read_text(encoding="utf-8"))
+
+    def test_names_that_identify_the_project_are_replaced(self):
+        text = ("Copying to gs://secret-bucket/secret-host/x from /home/someone/doccgen/repo on secret-vm "
+                "(10.138.0.2) as gha@secret-project.iam.gserviceaccount.com in zone-x1-b\n")
+        self.cloud.put("logs/queue_gha-7-1.log", text)
+        self.cloud.put("experiments/first/meta.json", json.dumps({"machine": {"hostname": "secret-host"},
+                                                                  "paths": {"model": "/home/someone/m"}}))
+        self.collect()
+        log = (self.target / "logs" / "queue_gha-7-1.log").read_text(encoding="utf-8")
+        self.assertIn("/home/<user>/doccgen/repo", log)
+        for value in list(SECRETS.values()) + ["someone", "10.138", "secret-vm"]:
+            self.assertNotIn(value, log)
+        meta = json.loads((self.target / "experiments" / "first" / "meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta["machine"]["hostname"], "<vm_host>")  # still valid JSON
+
+    def test_a_bad_queue_still_collects_the_run_files(self):
+        self.settings.env["QUEUE"] = "vm/none.txt"
+        self.cloud.put("logs/queue_gha-7-1.summary.txt", "state: rejected\n")
+        self.collect()
+        self.assertIn("cannot be read at this commit", "\n".join(self.said))
+        self.assertTrue((self.target / "logs" / "queue_gha-7-1.summary.txt").exists())
+
+    def test_the_command_never_fails_the_step(self):
+        class Broken:
+            def read(self, name):
+                raise RuntimeError("boom at /home/someone/x")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            gha_watch.Cloud = lambda settings: Broken()
+            try:
+                code = gha_watch.main(["collect"], env=self.settings.env)
+            finally:
+                gha_watch.Cloud = Cloud
+        self.assertEqual(code, 0)
+        self.assertIn("::warning::", out.getvalue())
+        self.assertNotIn("someone", out.getvalue())
 
 
 class Before(Base):
@@ -427,12 +529,24 @@ class Workflow(unittest.TestCase):
 
     def test_actions_are_pinned_and_scripts_take_no_expressions(self):
         uses = re.findall(r"uses: (\S+)(.*)", self.text)
-        self.assertEqual(len(uses), 3)
+        self.assertEqual(len(uses), 4)
         for action, comment in uses:
             self.assertRegex(action, r"@[0-9a-f]{40}$")
             self.assertRegex(comment, r"# v\d")
         for step in self.job["steps"]:
             self.assertNotIn("${{", step.get("run", ""))
+
+    def test_the_outputs_are_attached_whatever_happened_and_cannot_change_the_result(self):
+        steps = self.job["steps"]
+        names = [s["name"] for s in steps]
+        collect, attach = steps[names.index("Collect the outputs")], steps[names.index("Attach the outputs")]
+        self.assertLess(names.index("Watch the run"), names.index("Collect the outputs"))
+        self.assertLess(names.index("Attach the outputs"), names.index("Clean up"))
+        for step in (collect, attach):
+            self.assertEqual((step["if"], step["continue-on-error"]), ("always()", True))
+        self.assertRegex(attach["uses"], r"^actions/upload-artifact@[0-9a-f]{40}$")
+        self.assertEqual(attach["with"], {"name": "doccgen-gha-${{ github.run_id }}-${{ github.run_attempt }}",
+                                          "path": "artifact", "retention-days": 30, "if-no-files-found": "warn"})
 
     def test_the_queue_is_checked_before_signing_in_and_cleanup_always_runs(self):
         order = [step.get("run", step.get("uses", "")) for step in self.job["steps"]]

@@ -252,6 +252,7 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
   - Least privilege: custom roles; VM control bound on the VM only; bucket access limited to `tickets/`, `progress/`, `logs/` by IAM conditions; no project-level role; no list permission.
   - Sign-in by Workload Identity Federation restricted to the repository ID and the `vm-runs` environment.
   - Cleanup never stops a claimed run that is still working. A cut-off run is resumed by re-running the workflow.
+  - **Artifact** (`collect` in `vm/gha_watch.py`, then `actions/upload-artifact`): after every run, whatever its result, the run's four files per output plus its summary and logs are attached as `doccgen-gha-<run>-<attempt>`, kept 30 days. Both steps are `continue-on-error`, so they cannot change the result. Artifacts of a public repo can be downloaded by other signed-in GitHub users, so project, bucket, VM and zone names, `/home/<user>`, addresses and accounts are replaced by `<...>`; the bucket holds the originals, and analysis uses those. Needs read on `<VM_HOST>/experiments/` (`GCP_SETUP_ACTIONS.md` 1d, 6).
 - Done by the owner (reported): 12 h Google-side maximum run time; VM service account `doccgen-vm-sa` with only `roles/storage.objectAdmin` on the results bucket.
 
 ## 9. Conventions and gotchas

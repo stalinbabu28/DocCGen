@@ -1,14 +1,14 @@
 """The steps of .github/workflows/run-on-vm.yml: check the queue, submit a job ticket, start the VM,
 watch it, and clean up. Standard library only, so it runs on a plain GitHub runner.
 
-    python3 -B vm/gha_watch.py validate | wait-vm | submit | start | watch | cleanup
+    python3 -B vm/gha_watch.py validate | wait-vm | submit | start | watch | collect | cleanup
 
 Settings come from environment variables (see Settings). The repository and its logs are public:
 nothing printed here may contain paths, addresses, or the project, bucket or VM names.
 
 Only these cloud calls are made, so the service account needs no list or project-wide permission:
 the VM's status, start and stop (without waiting on the operation), and reading, creating and
-removing single objects by their exact name.
+removing single objects by their exact name (collect only reads).
 """
 import json
 import os
@@ -466,6 +466,76 @@ def cleanup(settings, cloud, sleep=time.sleep, say=print):
     return ok
 
 
+OUTPUT_FILES = ("meta.json", "results.jsonl", "scores.jsonl", "summary.json")
+COLLECT_SECONDS = 240
+
+
+def redact(text, settings):
+    """Hide what identifies the project, because artifacts of a public repository can be downloaded."""
+    for name in ("GCP_WIF_PROVIDER", "GCP_SERVICE_ACCOUNT", "GCP_PROJECT", "BUCKET", "VM_HOST", "VM_NAME", "VM_ZONE"):
+        value = settings.env.get(name, "").strip().removeprefix("gs://").strip("/")
+        if len(value) >= 4:
+            text = text.replace(value, f"<{name.lower()}>")
+    text = re.sub(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", "<account>", text)
+    text = re.sub(r"\b(\d{1,3}\.){3}\d{1,3}\b", "<address>", text)
+    return re.sub(r"/home/[^/\s\"']+", "/home/<user>", text)
+
+
+def output_names(settings, root):
+    """The output names of the queue file at this commit."""
+    queue, sha = settings.get("QUEUE"), settings.get("GITHUB_SHA")
+    shown = subprocess.run(["git", "show", f"{sha}:{queue}"], cwd=root, capture_output=True, text=True, encoding="utf-8")
+    if shown.returncode != 0:
+        raise Problem(f"{queue} cannot be read at this commit")
+    copy = settings.state_file.with_name("collect_queue.txt")
+    copy.write_text(shown.stdout, encoding="utf-8", newline="\n")
+    try:
+        return [name for _, name, _ in queue_logic.parse_queue(copy, root=root)]
+    except (OSError, ValueError) as error:
+        raise Problem(f"the queue is not valid: {clean(error)}")
+
+
+def collect(settings, cloud, root=ROOT, clock=time.monotonic, say=print):
+    """Copy what the run produced into artifact/<run id>/. Whatever is missing is noted, never fatal."""
+    run_id = settings.run_id
+    target = Path(settings.env.get("ARTIFACT_DIR") or "artifact") / run_id
+    try:
+        names = output_names(settings, root)
+    except Problem as error:
+        say(f"::warning::{clean(error, settings)}")
+        names = []
+    wanted = [f"experiments/{name}/{file}" for name in names for file in OUTPUT_FILES]
+    wanted += [f"logs/queue_{run_id}.summary.txt", f"logs/queue_{run_id}.log", f"logs/ticket_{run_id}.log",
+               f"progress/{run_id}.json"]
+    deadline = clock() + COLLECT_SECONDS
+    saved, notes = 0, []
+    for name in wanted:
+        if clock() > deadline:
+            notes.append(f"not fetched (time limit): {name}")
+            continue
+        try:
+            found = cloud.read(name)
+        except Problem as error:
+            notes.append(f"could not read: {name} ({clean(error, settings)})")
+            continue
+        if found is None:
+            notes.append(f"missing: {name}")
+            continue
+        path = target / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(redact(found[0], settings).encode("utf-8"))
+        saved += 1
+    if notes or saved:
+        target.mkdir(parents=True, exist_ok=True)
+        header = ("Copied from the results bucket by the workflow. Project, bucket, VM names, home folders, addresses and "
+                  "accounts are replaced by <...>; the originals in the bucket are unchanged.\n")
+        (target / "COLLECTED.txt").write_text(header + "\n".join(notes) + ("\n" if notes else ""), encoding="utf-8")
+    say(f"collected {saved} file(s); {len(notes)} not available")
+    for note in notes[:12]:
+        say("  " + redact(note, settings))
+    return True
+
+
 def main(argv, env=os.environ):
     settings = Settings(env)
     command = argv[0] if len(argv) == 1 else None
@@ -473,10 +543,17 @@ def main(argv, env=os.environ):
         if command == "validate":
             validate(settings)
             return 0
-        steps = {"wait-vm": wait_vm, "submit": submit, "start": start, "watch": watch, "cleanup": cleanup}
+        steps = {"wait-vm": wait_vm, "submit": submit, "start": start, "watch": watch, "cleanup": cleanup,
+                 "collect": collect}
         if command not in steps:
             print(__doc__, file=sys.stderr)
             return 2
+        if command == "collect":  # a help for the reader, never a reason to fail the run
+            try:
+                steps[command](settings, Cloud(settings))
+            except Exception as error:
+                print(f"::warning::collecting the outputs failed: {clean(error, settings)}")
+            return 0
         result = steps[command](settings, Cloud(settings))
         return 1 if result is False else 0
     except Problem as error:
