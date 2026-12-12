@@ -79,3 +79,6 @@ configs/local.json
 
 # Keep the pinned GPU environment file despite *.txt above
 !requirements-gpu.txt
+
+# Downloaded by scripts/fetch_lint_schema.py (ansible-lint is GPL-3.0; never commit it)
+evaluation/schemas/cache/

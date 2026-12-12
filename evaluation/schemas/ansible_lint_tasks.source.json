@@ -1,0 +1,12 @@
+{
+  "file": "cache/ansible_lint_tasks.json",
+  "project": "ansible/ansible-lint",
+  "version": "v26.11.1",
+  "commit": "b5609548ec49df35aabb89b6cb71de8f398cd195",
+  "path": "src/ansiblelint/schemas/tasks.json",
+  "url": "https://raw.githubusercontent.com/ansible/ansible-lint/b5609548ec49df35aabb89b6cb71de8f398cd195/src/ansiblelint/schemas/tasks.json",
+  "sha256_lf": "67f9f4b6c66318912004227dc328b41fa48a845ce12b4594b69ff72a91f269e3",
+  "license": "GPL-3.0 (repository licence of ansible-lint)",
+  "fetched": "2026-12-12",
+  "note": "Not stored in this repository: run scripts/fetch_lint_schema.py. sha256_lf is taken with line endings normalised to LF."
+}
