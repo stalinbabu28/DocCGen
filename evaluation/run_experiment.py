@@ -33,6 +33,7 @@ DEFAULTS = {
     "seed": "pilot-1", "max_new_tokens": 256, "max_context": 4096, "corpus_scope": "all", "notes": "",
     "cuda_graph": False,
 }
+OPTIONAL = {"prompt"}  # absent means the default, and then it is not recorded: earlier configs are unchanged
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_CONFIG = ROOT / "configs" / "local.json"
 PATH_ENV = {"model_path": "DOCCGEN_MODEL_PATH", "docs_root": "DOCCGEN_DOCS_ROOT"}
@@ -64,7 +65,7 @@ def override(key):
 def load_config(path):
     path = Path(path).resolve()
     config = DEFAULTS | json.loads(path.read_text(encoding="utf-8"))
-    unknown = set(config) - set(DEFAULTS)
+    unknown = set(config) - set(DEFAULTS) - OPTIONAL
     if unknown:
         raise ValueError(f"Unknown config keys: {sorted(unknown)}")
     base = path.parent.relative_to(ROOT).as_posix() if path.parent.is_relative_to(ROOT) else str(path.parent)
@@ -214,7 +215,8 @@ def run(config, output, adapter, final=False, resume=False, log=print):
     catalog = Catalog(corpus, config["docs_root"], config["corpus_scope"])
     modules = make_modules(catalog)
     tasks = select_tasks(data_dir, config["split"], config["part"], config["n"], config["seed"])
-    settings = Settings(config["arm"], config["k"], config["prefill"], config["max_new_tokens"])
+    settings = Settings(config["arm"], config["k"], config["prefill"], config["max_new_tokens"],
+                        config.get("prompt", "current"))
     info_path = Path(config["model_path"]) / "DOWNLOAD_INFO.json"
     weights_path = Path(config["model_path"]) / "WEIGHTS_SHA256.json"  # written by scripts.hash_weights
     meta = {"config": config, "data_manifest_sha256": manifest_sha256(data_dir / "manifest.json"),

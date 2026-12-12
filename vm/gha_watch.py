@@ -308,7 +308,8 @@ def verdict(state, record, summary, outcome):
     if state != "done":
         return False, f"the ticket is {state}, not done"
     if record.get("state") != "completed":
-        return False, f"the run ended with state {record.get('state', 'unknown')}"
+        why = (summary or {}).get("reason")
+        return False, f"the run ended with state {record.get('state', 'unknown')}" + (f": {why}" if why else "")
     if summary is None:
         return False, "the run's summary was not found in the bucket"
     if summary.get("state") != "completed":

@@ -158,6 +158,9 @@ FAKE_PYTHON = """#!/usr/bin/env bash
 case "$*" in
   *"-m unittest"*) echo "tests" >> "$CALLS"; [ -n "${FAKE_TEST_HANG:-}" ] && exec sleep 60
       exit "${FAKE_TEST_RC:-0}" ;;
+  *"-m evaluation.pilot_preflight"*) echo "preflight $*" >> "$CALLS"
+      [ "${FAKE_PREFLIGHT_RC:-0}" = 0 ] || echo "preflight problems: p2 raw: model revision is wrong" >&2
+      exit "${FAKE_PREFLIGHT_RC:-0}" ;;
   *"-m evaluation.run_experiment"*)
       echo "run $* ALLOW=${DOCCGEN_ALLOW_FINAL:-unset}" >> "$CALLS"
       case "$*" in *"experiments/${FAKE_HANG:-none}"*) exec sleep 60 ;; esac
@@ -183,6 +186,14 @@ commit = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=
 (out / "results.jsonl").write_text('{"id": "t1"}\\n{"id": "t2"}\\n', encoding="utf-8")
 (out / "summary.json").write_text(json.dumps({"tasks": 2, "status": {}}), encoding="utf-8")
 """
+
+
+class PromptQueue(unittest.TestCase):
+    def test_prompt_ab_queue_is_the_15_pilot_jobs_in_order(self):
+        jobs = queue_logic.parse_queue(VM / "prompt_ab_queue.txt", root=REPO)
+        self.assertEqual(jobs, [(f"configs/qwen25coder3b_{a}_p{v}_pilot150.json", f"vm_pab_p{v}_{a}", False)
+                                for v in (0, 1, 2) for a in PILOT])
+        self.assertFalse(any("smoke" in config for config, _, _ in jobs))
 
 
 @unittest.skipUnless(BASH, "needs bash")
@@ -223,6 +234,53 @@ class Shell(Sandbox):
     def queue(self, text, **extra):
         write(self.root / "q.txt", text)
         return self.bash("vm/run_queue.sh", "q.txt", **extra)
+
+    def prompt_queue(self, weights=b"weights", **extra):
+        """The real prompt_ab_queue.pre.sh and hash_weights, with one sandbox job."""
+        if weights is not None:
+            (self.root / "model" / "model.safetensors").write_bytes(weights)
+        queue = write(self.root / "vm" / "prompt_ab_queue.txt", "configs/a.json one\n")
+        return self.bash("vm/run_queue.sh", queue.as_posix(), **extra)
+
+    def stopped_before_any_job(self, done, calls, why):
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        summary = next((self.root / "outputs" / "logs").glob("queue_*.summary.txt")).read_text(encoding="utf-8")
+        self.assertIn("state: preflight_failed", summary)
+        self.assertIn("reason: the queue preflight failed:", summary)
+        self.assertIn(why, summary)
+        self.assertIn("tests: not run; no job was run", summary)
+        self.assertFalse(any(c == "tests" or c.startswith("run ") for c in calls))
+        self.assertTrue(any("rsync --recursive outputs gs://bkt/" in c for c in calls))
+        self.assertEqual(calls[-1], "sudo shutdown -h now")
+
+    def test_a_missing_weights_hash_is_written_before_the_first_job(self):
+        record = self.root / "model" / "WEIGHTS_SHA256.json"
+        done, calls = self.prompt_queue(NO_SHUTDOWN="1")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(list(json.loads(record.read_text(encoding="utf-8"))), ["model.safetensors"])
+        self.assertIn("written:", done.stdout)
+        order = [c.split()[0] for c in calls if c.split()[0] in ("preflight", "tests", "run")]
+        self.assertEqual(order, ["preflight", "tests", "run"])
+        self.assertIn("--prompt-ab --allow-existing", next(c for c in calls if c.startswith("preflight ")))
+        before = record.read_bytes()
+        done, _ = self.prompt_queue(NO_SHUTDOWN="1")  # the next boot
+        self.assertIn("verified:", done.stdout)
+        self.assertEqual(record.read_bytes(), before)
+
+    def test_a_weights_hash_mismatch_stops_the_queue_and_keeps_the_record(self):
+        record = write(self.root / "model" / "WEIGHTS_SHA256.json", '{"model.safetensors": "0"}')
+        done, calls = self.prompt_queue()
+        self.stopped_before_any_job(done, calls, "does not match the files")
+        self.assertEqual(record.read_text(encoding="utf-8"), '{"model.safetensors": "0"}')
+        self.assertFalse(any(c.startswith("preflight ") for c in calls))
+
+    def test_weights_that_cannot_be_hashed_stop_the_queue(self):
+        done, calls = self.prompt_queue(weights=None)
+        self.stopped_before_any_job(done, calls, "No .safetensors files")
+
+    def test_a_failing_preflight_stops_the_queue_and_says_why(self):
+        done, calls = self.prompt_queue(FAKE_PREFLIGHT_RC="1")
+        self.stopped_before_any_job(done, calls, "model revision is wrong")
 
     def test_runs_backs_up_shuts_down_and_skips_when_repeated(self):
         done, calls = self.queue("configs/a.json one\nconfigs/b.json two\n")

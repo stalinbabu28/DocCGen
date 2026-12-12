@@ -3,6 +3,9 @@
 #
 #   bash vm/run_queue.sh vm/example_queue.txt
 #
+# A script beside the queue, <queue name>.pre.sh, is run first if it exists. If it fails, no job
+# runs, the state is preflight_failed and its last output line is the reason.
+#
 # NO_SHUTDOWN=1   leave the VM running at the end, also after an error
 # QUEUE_RUN_ID    names the log, summary and progress files (default: the start time)
 # ALLOW_FINAL=1   permit --final / test-split jobs (command line only; ignored in vm.env)
@@ -201,6 +204,25 @@ mapfile -t job_names < <(printf '%s\n' "$jobs_list" | cut -f2)
 total_jobs=${#job_names[@]}
 date -u | bounded gcloud storage cp - "gs://$BUCKET/$HOST/write_check.txt" \
     || setup_error "cannot write to gs://$BUCKET (bucket name, VM service account or storage scope)"
+
+PRE="${QUEUE%.txt}.pre.sh"
+if [ -f "$PRE" ]; then
+    echo "== queue preflight (${PRE##*/})"
+    pre_log="outputs/logs/preflight_$RUN_ID.log"
+    PY="$PY" timeout --foreground --kill-after=60 "${TESTS_TIMEOUT_MINUTES}m" \
+        bash <(tr -d '\r' < "$PRE") < /dev/null 2>&1 9>&- | tee "$pre_log"
+    code=${PIPESTATUS[0]}
+    if [ "$code" -ne 0 ]; then
+        state="preflight_failed"
+        tests="not run; no job was run"
+        if [ "$code" -eq 124 ] || [ "$code" -eq 137 ]; then
+            reason="the queue preflight timed out after $TESTS_TIMEOUT_MINUTES min"
+        else
+            reason="the queue preflight failed: $(grep -v '^[[:space:]]*$' "$pre_log" | tail -n 1 | cut -c1-600)"
+        fi
+        exit 1
+    fi
+fi
 
 echo "== test suite"
 # --foreground keeps Ctrl-C working; whatever ignores TERM is killed a minute later.

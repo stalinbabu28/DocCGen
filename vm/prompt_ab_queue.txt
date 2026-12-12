@@ -1,0 +1,17 @@
+# Prompt A/B, pre-declared in PRE_REG_PROMPT_AB.md. P0 repeats vm_pilot150_* (determinism check).
+# First steps (weights hash, preflight) are in prompt_ab_queue.pre.sh; run_queue.sh runs it first.
+configs/qwen25coder3b_raw_p0_pilot150.json             vm_pab_p0_raw
+configs/qwen25coder3b_c_oracle_p0_pilot150.json        vm_pab_p0_c_oracle
+configs/qwen25coder3b_b1_k1_p0_pilot150.json           vm_pab_p0_b1_k1
+configs/qwen25coder3b_b2_k3_p0_pilot150.json           vm_pab_p0_b2_k3
+configs/qwen25coder3b_b3_k10_p0_pilot150.json          vm_pab_p0_b3_k10
+configs/qwen25coder3b_raw_p1_pilot150.json             vm_pab_p1_raw
+configs/qwen25coder3b_c_oracle_p1_pilot150.json        vm_pab_p1_c_oracle
+configs/qwen25coder3b_b1_k1_p1_pilot150.json           vm_pab_p1_b1_k1
+configs/qwen25coder3b_b2_k3_p1_pilot150.json           vm_pab_p1_b2_k3
+configs/qwen25coder3b_b3_k10_p1_pilot150.json          vm_pab_p1_b3_k10
+configs/qwen25coder3b_raw_p2_pilot150.json             vm_pab_p2_raw
+configs/qwen25coder3b_c_oracle_p2_pilot150.json        vm_pab_p2_c_oracle
+configs/qwen25coder3b_b1_k1_p2_pilot150.json           vm_pab_p2_b1_k1
+configs/qwen25coder3b_b2_k3_p2_pilot150.json           vm_pab_p2_b2_k3
+configs/qwen25coder3b_b3_k10_p2_pilot150.json          vm_pab_p2_b3_k10

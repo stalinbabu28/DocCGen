@@ -62,6 +62,9 @@ $py="C:\AI_Envs\doccgen\Scripts\python.exe"
 # pilot
 & $py -B -m evaluation.pilot_preflight --revision 488639f1ff808d1d3d0ba301aef8c11461451ec5
 & $py -B -m evaluation.pilot_report        # reads outputs/experiments/pilot150_*
+# prompt A/B (PRE_REG_PROMPT_AB.md; queue vm/prompt_ab_queue.txt, VM only)
+& $py -B -m evaluation.pilot_preflight --prompt-ab --revision 488639f1ff808d1d3d0ba301aef8c11461451ec5
+python -B -m evaluation.prompt_ab_report --docs-root ..\..\Structured-generation\nl2structure\guidance_pipeline\docs   # after all 15 runs; needs outputs/experiments/vm_pab_*
 # VM runs: --prefix vm_pilot150_ --out outputs/vm_pilot --name vm_pilot (does not overwrite outputs/pilot)
 & $py -B -m scripts.hash_weights --model C:\AI_Models\Qwen2.5-Coder-3B-Instruct   # WEIGHTS_SHA256.json, checked on later calls
 
@@ -201,10 +204,18 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
 - Graph and dynamic-cache outputs are **not bit-identical** (max logit difference 0.375; 10 of 1,110 positions flipped at near-ties). Use one adapter per experiment.
 - Graph adapter: batch size 1, sequence limit 2,048.
 - Generations are bounded by 256 new tokens. On the VM, `JOB_TIMEOUT_HOURS` (6) and `MAX_UPTIME_HOURS` (24) bound jobs and uptime.
-- Model weight files have not yet been hashed on either machine (`scripts.hash_weights`).
+- The raw, C and B VM pilot runs recorded `weights_sha256: null`; the IR runs recorded the hash, so `WEIGHTS_SHA256.json` is in the VM's model folder (it persists with that disk, is re-checked, never overwritten).
 - The scorer records no module when YAML does not parse, so `module_correct` partly measures validity.
 
 ## 7. Most recent work
+
+### Prompt A/B: prepared and pre-registered, not run
+- Question: does the worked example in the prompt (`ansible.builtin.package`) bias module choice? Design, outcomes and selection rule: `PRE_REG_PROMPT_AB.md` (read it first; changes go under its "Amendments").
+- New config key `prompt`: `current` (default, unchanged), `no_example`, `bare` (paper appendix A.1.5: no chat template, no instruction). See `pipeline/prompts.py`. An absent key behaves as before and is not recorded in `meta.json`.
+- 15 configs `qwen25coder3b_{raw,c_oracle,b1_k1,b2_k3,b3_k10}_p{0,1,2}_pilot150.json`; queue `vm/prompt_ab_queue.txt`; output names `vm_pab_p{0,1,2}_<arm>`; analysis `evaluation/prompt_ab_report.py`.
+- Laptop 8-task smoke: the default B2 run matched the laptop `pilot150_b2_k3` records on all 8 tasks (outputs and traces). Against `vm_pilot150_b2_k3` 6 of 8 outputs matched (laptop against VM, as before).
+- **P2 does not stop by itself.** Raw: 8 of 8 hit the 256-token limit and wrote no Ansible task. B2: 7 of 8 ended on `<|endoftext|>` only after the grammar had rejected 42 or more higher-ranked tokens; 1 hit the limit. Expect long outputs, lower `key_precision` and longer jobs for P2. No stop rule was added; do not add one without the owner's go-ahead.
+- To run: the owner commits and pushes, then **Run on VM** with `vm/prompt_ab_queue.txt`. `vm/prompt_ab_queue.pre.sh` (run by `run_queue.sh` before the tests) checks the weights hash and runs the preflight with `--allow-existing`; a failure ends the queue as `preflight_failed` with the reason. Rough estimate from the pilot and smoke timings: 2 to 2.5 h, at most about 4 h. The held-out 675 validation tasks stay unseen until the prompt is frozen.
 
 **Last task:** Plan B phase 3, the GitHub workflow (section 8). Not yet run on GitHub or against GCP.
 
@@ -229,7 +240,7 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
 2. Merge to `main`, then the first workflow test (`GCP_SETUP_ACTIONS.md` part 4).
 3. Return to the research steps below.
 4. **Documentation-context, no-constraints arm** to separate retrieval context from constrained decoding.
-5. **Investigate module selection** as separate, pre-declared experiments on validation. Hypothesis (untested): the model wants `ansible` as first token (89 of 105 overrides in B3 on the VM), likely primed by the prompt's `ansible.builtin.package` example. Options: prompt change; the authors' 5-beam template selection.
+5. **Investigate module selection** as separate, pre-declared experiments on validation. Hypothesis (untested): the model wants `ansible` as first token (89 of 105 overrides in B3 on the VM), likely primed by the prompt's `ansible.builtin.package` example. Options: prompt change (the prompt A/B in section 7, prepared); the authors' 5-beam template selection.
 6. Add a metric not dependent on matching documentation-example values.
 7. Repeat with the 1.5B and Qwen3-4B models.
 8. ColBERT: install, retrain on v1 train, measure Hits@k.
@@ -261,7 +272,7 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
 - Run tests only with `discover -s tests`. A bare `tests` import picks up an unrelated installed package.
 - Output directories and frozen data refuse to be overwritten. Keep it that way.
 - Task selection is a SHA-256 ordering of `seed|id`, so smaller `n` is a prefix of larger `n`.
-- Pilot arms must differ only in `arm` and `k`; run `pilot_preflight` first.
+- Pilot arms must differ only in `arm` and `k` (prompt A/B: also `prompt`, with `--prompt-ab`); run `pilot_preflight` first.
 - `pipeline/*.py` is imported by new processes: **do not edit while an experiment runs**.
 - Never call `model.generate()`: the checkpoint's defaults (sampling, repetition penalty 1.05) would then apply. All arms use pure greedy.
 - Anything you change in the decoder or grammar must be checked with `Decoder(verify=True)`, `tests/test_phase5_optimisations.py`, and `profile_decoder --compare`.

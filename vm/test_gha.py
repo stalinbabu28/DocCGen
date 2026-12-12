@@ -392,6 +392,12 @@ class Watch(Base):
         self.assertTrue(self.watch())
         self.assertEqual(sum(s.startswith("temporary problem") for s in self.said), 2)
 
+    def test_the_reason_of_a_stopped_queue_is_shown(self):
+        record = {"state": "preflight_failed"}
+        summary = {"state": "preflight_failed", "reason": "the queue preflight failed: x", "failed": []}
+        self.assertEqual(gha_watch.verdict("done", record, summary, None),
+                         (False, "the run ended with state preflight_failed: the queue preflight failed: x"))
+
 
 class Cleanup(Base):
     def clean(self):

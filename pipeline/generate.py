@@ -16,7 +16,8 @@ Where the "ir" constraint stops (engineering decisions; the paper does not speci
     max_new_tokens. The output is post-processed like the raw arm's (code fences dropped).
 
 All arms use the same chat message, the same task-name line and greedy choice over the same
-scores. Gold data is read only to build the oracle arm and to record the retrieval rank; it
+scores. Settings.prompt selects the message for every arm alike (pipeline/prompts.py, paper
+appendix A.1.5); "bare" sends no chat message at all. Gold data is read only to build the oracle arm and to record the retrieval rank; it
 never reaches the other arms' generation.
 """
 import json
@@ -27,7 +28,7 @@ from pathlib import Path
 from evaluation.retrieval_eval import Index, plain_tokens
 from pipeline.ansible_schema import load_schema
 from pipeline.constrained_decoder import Decoder
-from pipeline.prompts import strip_fences, task_layout, user_message
+from pipeline.prompts import PROMPTS, model_context, strip_fences, task_layout
 from pipeline.scoring import top_token
 from pipeline.templates import build_templates, short_name_counts
 
@@ -61,8 +62,13 @@ class Settings:
     k: int = 1
     prefill: bool = True  # raw arm: start the answer with the task-name line, like the other arms
     max_new_tokens: int = 256
+    prompt: str = "current"  # prompts.PROMPTS
 
     def __post_init__(self):
+        if self.prompt not in PROMPTS:
+            raise ValueError(f"Unknown prompt {self.prompt}")
+        if self.prompt == "bare" and not self.prefill:
+            raise ValueError("The bare prompt is the task-name line, so it needs prefill")
         if self.arm not in ARMS:
             raise ValueError(f"Unknown arm {self.arm}")
         if self.k < 1:
@@ -113,7 +119,7 @@ def generate(adapter, catalog, task, settings, gold_module=None):
     """Generate one task. gold_module is used only by the oracle arm and for the retrieval rank."""
     query = task["query"]
     shape = task_layout(query)
-    adapter.set_context(adapter.chat_prefix(user_message(query)))
+    adapter.set_context(model_context(adapter, query, settings.prompt))
     candidates, retrieval_seconds = [], 0.0
     started = time.perf_counter()
     before = _snapshot(adapter.stats)
