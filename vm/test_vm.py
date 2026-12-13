@@ -196,6 +196,15 @@ class PromptQueue(unittest.TestCase):
         self.assertFalse(any("smoke" in config for config, _, _ in jobs))
 
 
+class FullValidQueues(unittest.TestCase):
+    def test_eight_jobs_per_prompt_in_order(self):
+        arms = (*PILOT, "ir_k1", "ir_k3", "ir_k10")
+        for prompt in ("p1", "p0"):
+            jobs = queue_logic.parse_queue(VM / f"full_valid_{prompt}_queue.txt", root=REPO)
+            self.assertEqual(jobs, [(f"configs/qwen25coder3b_{a}_{prompt}_valid675.json", f"vm_full_{prompt}_{a}",
+                                     False) for a in arms])
+
+
 @unittest.skipUnless(BASH, "needs bash")
 class Shell(Sandbox):
     def setUp(self):
@@ -281,6 +290,27 @@ class Shell(Sandbox):
     def test_a_failing_preflight_stops_the_queue_and_says_why(self):
         done, calls = self.prompt_queue(FAKE_PREFLIGHT_RC="1")
         self.stopped_before_any_job(done, calls, "model revision is wrong")
+
+    def test_every_queue_runs_its_own_hook_and_no_other(self):
+        (self.root / "model" / "model.safetensors").write_bytes(b"weights")
+        wanted = {"prompt_ab_queue": "--prompt-ab", "full_valid_p1_queue": "--full-valid",
+                  "full_valid_p0_queue": "--full-valid", "example_queue": None}
+        for name, flag in wanted.items():
+            # Each hook is marked, so that running another queue's hook would show.
+            hook = self.root / "vm" / f"{name}.pre.sh"
+            if hook.exists():
+                marked = f'echo "hook {name}" >> "$CALLS"\n' + hook.read_text(encoding="utf-8")
+                write(hook, marked)
+        for name, flag in wanted.items():
+            queue = write(self.root / "vm" / f"{name}.txt", f"configs/a.json {name}\n")
+            done, calls = self.bash("vm/run_queue.sh", queue.as_posix(), NO_SHUTDOWN="1",
+                                    QUEUE_RUN_ID=name.replace("_", "-"))
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            self.assertEqual([c for c in calls if c.startswith("hook ")], [f"hook {name}"] if flag else [])
+            checks = [c for c in calls if c.startswith("preflight ")]
+            self.assertEqual(len(checks), 1 if flag else 0)
+            if flag:
+                self.assertIn(f"{flag} --allow-existing", checks[0])
 
     def test_runs_backs_up_shuts_down_and_skips_when_repeated(self):
         done, calls = self.queue("configs/a.json one\nconfigs/b.json two\n")

@@ -1,0 +1,10 @@
+# Full validation run, P0 (sensitivity analysis); PRE_REG_FULL_VALID.md. Both queues must run at the same commit.
+# First steps are in full_valid_p0_queue.pre.sh; run_queue.sh runs it first.
+configs/qwen25coder3b_raw_p0_valid675.json              vm_full_p0_raw
+configs/qwen25coder3b_c_oracle_p0_valid675.json         vm_full_p0_c_oracle
+configs/qwen25coder3b_b1_k1_p0_valid675.json            vm_full_p0_b1_k1
+configs/qwen25coder3b_b2_k3_p0_valid675.json            vm_full_p0_b2_k3
+configs/qwen25coder3b_b3_k10_p0_valid675.json           vm_full_p0_b3_k10
+configs/qwen25coder3b_ir_k1_p0_valid675.json            vm_full_p0_ir_k1
+configs/qwen25coder3b_ir_k3_p0_valid675.json            vm_full_p0_ir_k3
+configs/qwen25coder3b_ir_k10_p0_valid675.json           vm_full_p0_ir_k10

@@ -1,0 +1,10 @@
+# Full validation run, P1 (primary prompt); PRE_REG_FULL_VALID.md. Both queues must run at the same commit.
+# First steps are in full_valid_p1_queue.pre.sh; run_queue.sh runs it first.
+configs/qwen25coder3b_raw_p1_valid675.json              vm_full_p1_raw
+configs/qwen25coder3b_c_oracle_p1_valid675.json         vm_full_p1_c_oracle
+configs/qwen25coder3b_b1_k1_p1_valid675.json            vm_full_p1_b1_k1
+configs/qwen25coder3b_b2_k3_p1_valid675.json            vm_full_p1_b2_k3
+configs/qwen25coder3b_b3_k10_p1_valid675.json           vm_full_p1_b3_k10
+configs/qwen25coder3b_ir_k1_p1_valid675.json            vm_full_p1_ir_k1
+configs/qwen25coder3b_ir_k3_p1_valid675.json            vm_full_p1_ir_k3
+configs/qwen25coder3b_ir_k10_p1_valid675.json           vm_full_p1_ir_k10

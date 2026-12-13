@@ -4,6 +4,8 @@ env_lock_*.txt
 __pycache__/
 # The repository ignores *.txt; queue files are meant to be tracked.
 !example_queue.txt
+!full_valid_p0_queue.txt
+!full_valid_p1_queue.txt
 !ir_queue.txt
 !prompt_ab_queue.txt
 !ticket_smoke_queue.txt

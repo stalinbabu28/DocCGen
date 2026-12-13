@@ -33,7 +33,7 @@ DEFAULTS = {
     "seed": "pilot-1", "max_new_tokens": 256, "max_context": 4096, "corpus_scope": "all", "notes": "",
     "cuda_graph": False,
 }
-OPTIONAL = {"prompt"}  # absent means the default, and then it is not recorded: earlier configs are unchanged
+OPTIONAL = {"prompt", "task_offset"}  # absent means the default, and then it is not recorded: earlier configs are unchanged
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL_CONFIG = ROOT / "configs" / "local.json"
 PATH_ENV = {"model_path": "DOCCGEN_MODEL_PATH", "docs_root": "DOCCGEN_DOCS_ROOT"}
@@ -83,15 +83,23 @@ def load_config(path):
     config["_paths"] = paths  # moved to meta["paths"] by run()
     if config["part"] not in ("valid", "test") or config["split"] not in ("id", "ood"):
         raise ValueError("split must be id or ood and part valid or test")
+    offset = config.get("task_offset", 0)
+    if type(offset) is not int or offset < 0:
+        raise ValueError("task_offset must be a whole number, 0 or more")
     return config
 
 
-def select_tasks(data_dir, split, part, n, seed):
-    """Deterministic sample whose first m tasks do not change when n grows."""
+def select_tasks(data_dir, split, part, n, seed, offset=0):
+    """Deterministic sample whose first m tasks do not change when n grows.
+
+    The tasks of the part are ordered by SHA-256 of "seed|id" and positions offset .. offset+n-1 are
+    taken (config keys "task_offset" and "n"). So offset=150 gives the tasks that follow the
+    150-task pilot with the same seed, none of them in it. An offset of 0 is the earlier behaviour.
+    """
     examples = {e["id"]: e for e in read(Path(data_dir) / "examples.jsonl")}
     assignment = [r["id"] for r in read(Path(data_dir) / f"split_{split}.jsonl") if r["split"] == part]
     ordered = sorted(assignment, key=lambda i: hashlib.sha256(f"{seed}|{i}".encode()).hexdigest())
-    return [examples[i] for i in ordered[:n]]
+    return [examples[i] for i in ordered[offset:offset + n]]
 
 
 def git_state():
@@ -214,7 +222,8 @@ def run(config, output, adapter, final=False, resume=False, log=print):
     corpus = read(data_dir / "corpus.jsonl")
     catalog = Catalog(corpus, config["docs_root"], config["corpus_scope"])
     modules = make_modules(catalog)
-    tasks = select_tasks(data_dir, config["split"], config["part"], config["n"], config["seed"])
+    tasks = select_tasks(data_dir, config["split"], config["part"], config["n"], config["seed"],
+                         config.get("task_offset", 0))
     settings = Settings(config["arm"], config["k"], config["prefill"], config["max_new_tokens"],
                         config.get("prompt", "current"))
     info_path = Path(config["model_path"]) / "DOWNLOAD_INFO.json"
@@ -343,7 +352,8 @@ def rescore(output):
     config = meta["config"] | {"data_dir": relocate_data_dir(meta), "docs_root": relocate_docs_root(meta)}
     catalog = Catalog(read(Path(config["data_dir"]) / "corpus.jsonl"), config["docs_root"], config["corpus_scope"])
     wanted = set(meta["task_ids"])
-    tasks = [t for t in select_tasks(config["data_dir"], config["split"], config["part"], config["n"], config["seed"])
+    tasks = [t for t in select_tasks(config["data_dir"], config["split"], config["part"], config["n"], config["seed"],
+                                     config.get("task_offset", 0))
              if t["id"] in wanted]
     old = json.loads((output / "summary.json").read_text(encoding="utf-8")) if (output / "summary.json").exists() else {}
     facts = {k: old[k] for k in ("peak_vram_mib", "adapter_stats", "wall_seconds", "resumes") if k in old}

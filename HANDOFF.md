@@ -1,6 +1,6 @@
 # DocCGen (Ansible): handoff
 
-State as of 2026-12-10. Paths are relative to the Git root (the folder `constrained_pipeline/`) unless noted. You have only this document and whatever the owner pastes: **ask for files rather than guessing their contents.**
+State as of 2026-12-13. Paths are relative to the Git root (the folder `constrained_pipeline/`) unless noted. You have only this document and whatever the owner pastes: **ask for files rather than guessing their contents.**
 
 ## 1. Project overview
 An independent, research implementation of **DocCGen** (Pimparkhede et al., EMNLP 2024, arXiv 2406.11925) for **Ansible**: turn a one-line request into one Ansible task in YAML, in two stages:
@@ -52,7 +52,7 @@ Machine paths (override the configs; or use the untracked `configs/local.json`):
 $env:HF_HOME="C:\AI_Models\hf_cache"; $env:HF_HUB_OFFLINE="1"; $env:PYTHONPATH="."; $env:PYTHONIOENCODING="utf-8"
 $py="C:\AI_Envs\doccgen\Scripts\python.exe"
 
-# tests (126 pass; GPU tests skip without CUDA + weights). VM pipeline tests: discover -s vm (39)
+# tests (164 run on 2026-12-12; some skip, GPU tests without CUDA + weights). VM pipeline tests: discover -s vm (104)
 & $py -B -m unittest discover -s tests -p "test_phase*.py"
 
 # one experimental arm (output directory must be new)
@@ -164,7 +164,10 @@ for token in ranked(logits):              # descending score, ties to lower id
 - **Two machines:** path overrides, safe `--resume`, portable `--rescore`, docs and machine fields in `meta.json`, one-command VM pipeline.
 - **Pilot repeated on the VM** (`outputs/experiments/vm_pilot150_*`, commit `e0a7bd9`): primary conclusions hold. See `VM_PILOT_COMPARISON.md`.
 - **IR arm run on the VM** (`vm_pilot150_ir_k*`, commit `70d0e15`): DocCGen beat Base + IR on `schema_valid` and argument F1 at k = 1, 3, 10; the same module was selected on all 150 tasks. See `VM_IR_ARM_REPORT.md` (and its caveats).
-- Tests: 126 in `tests/`, 39 in `vm/` (laptop).
+- **GitHub "Run on VM" workflow:** has run end to end, including the artifact upload (collect step). See Plan B in section 8.
+- **Prompt A/B run on the VM** (`outputs/experiments/vm_pab_*`, commit `01721ac`); report written; prompt chosen by the pre-registered rule: P1 (`no_example`). See section 7.
+- **Full validation run** (675 tasks outside the pilot): pre-registered and implemented, **not yet run** on the VM. See section 7.
+- Tests: 164 in `tests/`, 104 in `vm/` (laptop, 2026-12-12).
 
 ### Data facts
 16,493 eligible samples; 9,387 documented modules. OOD split holds out whole modules (13,950 train / 825 valid / 1,718 test). 16,485 of 16,493 queries come from documentation examples, and this is **not the paper's dataset**.
@@ -209,19 +212,23 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
 
 ## 7. Most recent work
 
-### Prompt A/B: prepared and pre-registered, not run
+### Full validation run: pre-registered and ready, not run
+- Design, families and labels: `PRE_REG_FULL_VALID.md` (read it first; changes go under its "Amendments"). P1 is the primary prompt, P0 a sensitivity analysis, P2 is not run.
+- **Amendment 1** (before any result): the held-out set shares gold modules and a few queries with the pilot, so the report adds exploratory, untested splits; `--primary-only` reports from the 8 P1 runs alone (own output files, P0-dependent sections marked "not run"); pooled IR numbers are flagged as coming from an older commit.
+- New config key `task_offset` (with `n`): positions `offset .. offset+n-1` of the SHA-256 task order. Absent means 0 and is not recorded. `--resume` and `--rescore` honour it.
+- 16 configs `*_{p0,p1}_valid675.json`; queues `vm/full_valid_p1_queue.txt` and `vm/full_valid_p0_queue.txt`, each with its own `.pre.sh` (weights hash, then `pilot_preflight --full-valid`); outputs `vm_full_p{0,1}_<arm>`; analysis `python -B -m evaluation.full_valid_report --docs-root <docs>`.
+- **To run:** the owner commits and pushes, then **Run on VM** once per queue, **both at the same commit** (do not push in between; the report refuses otherwise). About 2.5 h per queue (estimate from pilot latencies). A run cut off by preemption is resumed by re-running the workflow.
+- Laptop 8-task smoke (`smoke8_full_offset150_b2_k3`) checked task selection only (positions 151 to 158); its outputs and scores were not read.
+
+### Prompt A/B: run and reported
 - Question: does the worked example in the prompt (`ansible.builtin.package`) bias module choice? Design, outcomes and selection rule: `PRE_REG_PROMPT_AB.md` (read it first; changes go under its "Amendments").
 - New config key `prompt`: `current` (default, unchanged), `no_example`, `bare` (paper appendix A.1.5: no chat template, no instruction). See `pipeline/prompts.py`. An absent key behaves as before and is not recorded in `meta.json`.
 - 15 configs `qwen25coder3b_{raw,c_oracle,b1_k1,b2_k3,b3_k10}_p{0,1,2}_pilot150.json`; queue `vm/prompt_ab_queue.txt`; output names `vm_pab_p{0,1,2}_<arm>`; analysis `evaluation/prompt_ab_report.py`.
-- Laptop 8-task smoke: the default B2 run matched the laptop `pilot150_b2_k3` records on all 8 tasks (outputs and traces). Against `vm_pilot150_b2_k3` 6 of 8 outputs matched (laptop against VM, as before).
-- **P2 does not stop by itself.** Raw: 8 of 8 hit the 256-token limit and wrote no Ansible task. B2: 7 of 8 ended on `<|endoftext|>` only after the grammar had rejected 42 or more higher-ranked tokens; 1 hit the limit. Expect long outputs, lower `key_precision` and longer jobs for P2. No stop rule was added; do not add one without the owner's go-ahead.
-- To run: the owner commits and pushes, then **Run on VM** with `vm/prompt_ab_queue.txt`. `vm/prompt_ab_queue.pre.sh` (run by `run_queue.sh` before the tests) checks the weights hash and runs the preflight with `--allow-existing`; a failure ends the queue as `preflight_failed` with the reason. Rough estimate from the pilot and smoke timings: 2 to 2.5 h, at most about 4 h. The held-out 675 validation tasks stay unseen until the prompt is frozen.
-
-**Last task:** Plan B phase 3, the GitHub workflow (section 8). Not yet run on GitHub or against GCP.
-
-**Uncommitted** (branch `phase1-portability`, HEAD `f487bb6`):
-- Modified: `vm/test_tickets.py`, `HANDOFF.md`.
-- New: `.github/workflows/run-on-vm.yml`, `vm/gha_watch.py`, `vm/test_gha.py`, `GCP_SETUP_ACTIONS.md`.
+- At the start of that queue, `vm/prompt_ab_queue.pre.sh` (run by `run_queue.sh`; no SSH needed) checks the weights hash and runs the `--prompt-ab` preflight with `--allow-existing`; a failure ends the queue as `preflight_failed` with the reason.
+- **The run:** all 15 jobs completed over two workflow runs. The first was interrupted after 10 jobs (probably a Spot preemption); the second resumed, skipped the 10 finished jobs and completed the rest. The 15 folders are fetched to `outputs/experiments/`; `vm_pab_p2_raw` was resumed (it has `resume.jsonl`).
+- **Report:** `outputs/prompt_ab/prompt_ab.md` (and `.json`), with `prompt_ab_notes.md` beside it (resume check and checks that were not pre-registered). `outputs/` is git-ignored, so these are local files. Never overwrite them.
+- **Prompt: P1 (`no_example`), by the pre-registered selection rule** (owner's decision), with P0 kept as a sensitivity analysis in the full validation run.
+- No stop rule was added for the `bare` prompt; do not add one without the owner's go-ahead.
 
 **Decisions and why:**
 - 150 rather than 300 tasks: speed under throttling was uncertain.
@@ -236,18 +243,16 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
 - `powercfg /getactivescheme` shows "Balanced" even in Windows "Best performance" (that is an overlay, read from the registry).
 
 ## 8. Next steps (each needs the owner's go-ahead)
-1. Commit and push phase 3; do `GCP_SETUP_ACTIONS.md` parts 0-3 (environment before the workflow reaches GitHub).
-2. Merge to `main`, then the first workflow test (`GCP_SETUP_ACTIONS.md` part 4).
-3. Return to the research steps below.
-4. **Documentation-context, no-constraints arm** to separate retrieval context from constrained decoding.
-5. **Investigate module selection** as separate, pre-declared experiments on validation. Hypothesis (untested): the model wants `ansible` as first token (89 of 105 overrides in B3 on the VM), likely primed by the prompt's `ansible.builtin.package` example. Options: prompt change (the prompt A/B in section 7, prepared); the authors' 5-beam template selection.
-6. Add a metric not dependent on matching documentation-example values.
-7. Repeat with the 1.5B and Qwen3-4B models.
-8. ColBERT: install, retrain on v1 train, measure Hits@k.
-9. Freeze the protocol, then one final test-split run on the VM (`--final`, `DOCCGEN_ALLOW_FINAL=1`).
-10. Later: wire the new decoder into the main pipeline.
+1. **Run the full validation queues and the report** (section 7).
+2. **Documentation-context, no-constraints arm** to separate retrieval context from constrained decoding.
+3. **Investigate module selection** as separate, pre-declared experiments on validation. Hypothesis: the model wants `ansible` as first token (89 of 105 overrides in B3 on the VM), likely primed by the prompt's `ansible.builtin.package` example. Options: prompt change (the prompt A/B, section 7); the authors' 5-beam template selection.
+4. Add a metric not dependent on matching documentation-example values.
+5. Repeat with the 1.5B and Qwen3-4B models.
+6. ColBERT: install, retrain on v1 train, measure Hits@k.
+7. Freeze the protocol, then one final test-split run on the VM (`--final`, `DOCCGEN_ALLOW_FINAL=1`).
+8. Later: wire the new decoder into the main pipeline.
 
-### Plan B: GitHub Actions through a job ticket (decided; only phase 1 is built)
+### Plan B: GitHub Actions through a job ticket (built and in use)
 - **Job ticket:** the workflow leaves a small request (queue, commit) in the bucket and starts the VM; something on the VM picks it up. **No SSH** from GitHub.
 - A GitHub **environment that needs approval** guards the cloud login.
 - **Progress display** comes from `progress.json` in the bucket.
@@ -259,7 +264,7 @@ BM25 Hits@1/3/5/10: 28.7 / 42.7 / 50.0 / 57.3 %. The laptop pilot differs by at 
   - `run_queue.sh` calls `QUEUE_FINISH_HOOK` before shutting down, which moves the ticket to `done/`. A cut-off run stays in `claimed/`; re-run with a **new** ticket.
   - Queues with `--final` are rejected; the test run stays manual.
 - Phase 2 tried on the VM (2026-12-11): ticket `20261211T142924Z-f487bb6` ran the smoke queue end to end and ended in `done/`; a duplicate submitted after boot stayed pending and was cancelled to `rejected/`.
-- Phase 3 (written, **not yet run**): `.github/workflows/run-on-vm.yml` (manual only, environment `vm-runs` with approval, no `--final`), logic in `vm/gha_watch.py`, setup in `GCP_SETUP_ACTIONS.md`.
+- Phase 3 (**run end to end**: the smoke queue passed, then the prompt A/B queue of 15 jobs completed over two runs; the artifact upload works): `.github/workflows/run-on-vm.yml` (manual only, environment `vm-runs` with approval, no `--final`), logic in `vm/gha_watch.py`, setup in `GCP_SETUP_ACTIONS.md`.
   - Least privilege: custom roles; VM control bound on the VM only; bucket access limited to `tickets/`, `progress/`, `logs/` by IAM conditions; no project-level role; no list permission.
   - Sign-in by Workload Identity Federation restricted to the repository ID and the `vm-runs` environment.
   - Cleanup never stops a claimed run that is still working. A cut-off run is resumed by re-running the workflow.
